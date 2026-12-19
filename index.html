@@ -129,7 +129,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 "use strict";
 /* ---------- Tunables: change these to rebalance the game ---------- */
@@ -143,7 +143,8 @@ const CFG = {
   winScore: 5,       // eliminations needed to win a duel
   detectMs: 120,     // pause between person-detection passes
   minScore: 0.45,    // detection confidence threshold
-  roomPrefix: "phone-laser-tag-v1-"
+  relay: "wss://broker.emqx.io:8084/mqtt",
+  roomPrefix: "phone-laser-tag-v1/room/"
 };
 
 const $ = id => document.getElementById(id);
@@ -155,8 +156,7 @@ const S = {
   health: CFG.maxHealth, ammo: CFG.clip,
   reloading: false, dead: false, finished: false,
   lastShot: 0, mine: 0, theirs: 0,
-  locked: false, detAt: 0, detBusy: false,
-  peer: null, conn: null
+  locked: false, detAt: 0, detBusy: false
 };
 
 let model = null, stream = null, audio = null, wakeLock = null;
@@ -201,10 +201,12 @@ function status(text, isErr) {
 }
 
 /* ---------- Camera + person detector ---------- */
+const NOCAM = location.hash === "#nocam";   // test switch: skip camera + detector
 async function prepare() {
   if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
   if (audio && audio.state === "suspended") { try { await audio.resume(); } catch (e) {} }
 
+  if (NOCAM) { status(""); return; }
   if (!stream) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error("This page can't reach the camera. Open it over https in Chrome or Safari.");
@@ -231,7 +233,7 @@ async function prepare() {
 
 async function detectLoop() {
   if (!S.running) return;
-  if (video.readyState >= 2 && !S.detBusy && !S.dead) {
+  if (model && video.readyState >= 2 && !S.detBusy && !S.dead) {
     S.detBusy = true;
     try {
       const preds = await model.detect(video, 10, CFG.minScore);
@@ -350,11 +352,18 @@ function backToLobby(message, isErr) {
   status(message || "", isErr);
 }
 
-/* ---------- Two-phone link (peer to peer, no game server needed) ---------- */
-function send(obj) { try { S.conn && S.conn.open && S.conn.send(obj); } catch (e) {} }
+/* ---------- Two-phone link ----------
+   Both phones talk through a public message relay, so it works on Wi-Fi or mobile data.
+   Each room is one channel named after the 4-letter code. */
+const NET = { client: null, topic: null, me: null, them: null, role: null, seq: 0, lastSeq: 0, joinTimer: 0, connTimer: 0 };
+
+function send(obj) {
+  if (!NET.client || !NET.topic) return;
+  obj.from = NET.me; obj.n = ++NET.seq;
+  try { NET.client.publish(NET.topic, JSON.stringify(obj), { qos: 1 }); } catch (e) {}
+}
 
 function onData(d) {
-  if (!d || typeof d !== "object") return;
   if (d.t === "hit") takeHit(Math.min(Number(d.dmg) || CFG.damage, CFG.maxHealth));
   else if (d.t === "down") {
     S.mine++; render(); say("Tagged out!", "var(--neon)"); buzz(200);
@@ -363,18 +372,37 @@ function onData(d) {
   else if (d.t === "again") startMatch("duel");
 }
 
-function wire(conn) {
-  S.conn = conn;
-  conn.on("open", () => startMatch("duel"));
-  conn.on("data", onData);
-  conn.on("close", () => { if (S.mode === "duel") backToLobby("The other player left.", true); });
-  conn.on("error", () => { if (S.mode === "duel") backToLobby("Connection lost.", true); });
+function onNet(d) {
+  if (!d || typeof d !== "object" || d.from === NET.me) return;
+  if (d.t === "join") {
+    if (NET.role === "host" && (!NET.them || NET.them === d.from)) {
+      NET.them = d.from;
+      send({ t: "welcome", to: d.from });
+      if (S.mode !== "duel") startMatch("duel");
+    }
+    return;
+  }
+  if (d.t === "welcome") {
+    if (NET.role === "join" && d.to === NET.me && !NET.them) {
+      NET.them = d.from; clearTimeout(NET.joinTimer);
+      startMatch("duel");
+    }
+    return;
+  }
+  if (!NET.them || d.from !== NET.them) return;
+  if (d.t === "bye") { backToLobby("The other player left.", true); return; }
+  if (typeof d.n === "number") { if (d.n <= NET.lastSeq) return; NET.lastSeq = d.n; }  // drop duplicates
+  onData(d);
 }
 
 function closeNet() {
-  try { S.conn && S.conn.close(); } catch (e) {}
-  try { S.peer && S.peer.destroy(); } catch (e) {}
-  S.conn = null; S.peer = null;
+  clearTimeout(NET.joinTimer); clearTimeout(NET.connTimer);
+  const c = NET.client;
+  if (c) {
+    try { if (NET.topic) c.publish(NET.topic, JSON.stringify({ t: "bye", from: NET.me }), { qos: 1 }); } catch (e) {}
+    try { c.end(); } catch (e) {}
+  }
+  NET.client = null; NET.topic = null; NET.them = null; NET.role = null;
 }
 
 function makeCode() {
@@ -383,40 +411,44 @@ function makeCode() {
   return c;
 }
 
-function needPeer() {
-  if (typeof Peer === "undefined") throw new Error("Multiplayer didn't load. Check your connection and reload.");
-}
-
-function hostRoom(tries) {
-  needPeer();
-  const code = makeCode();
-  const peer = new Peer(CFG.roomPrefix + code);
-  S.peer = peer;
-  peer.on("open", () => {
-    $("roomCode").textContent = code;
-    $("modes").hidden = true; $("waiting").hidden = false; status("");
+function openRoom(code, role) {
+  if (typeof mqtt === "undefined") throw new Error("Multiplayer didn't load. Check your connection and reload.");
+  NET.me = Math.random().toString(36).slice(2, 10);
+  NET.them = null; NET.role = role; NET.seq = 0; NET.lastSeq = 0;
+  NET.topic = CFG.roomPrefix + code;
+  const c = mqtt.connect(CFG.relay, {
+    clientId: "plt-" + NET.me, keepalive: 10, connectTimeout: 8000, reconnectPeriod: 2000, clean: true,
+    will: { topic: NET.topic, payload: JSON.stringify({ t: "bye", from: NET.me }), qos: 1 }
   });
-  peer.on("connection", conn => {
-    if (S.conn) { try { conn.close(); } catch (e) {} return; }  // room is full
-    wire(conn);
+  NET.client = c;
+  let ready = false;
+  c.on("connect", () => {
+    c.subscribe(NET.topic, { qos: 1 }, err => {
+      if (NET.client !== c) return;
+      if (err) return backToLobby("Couldn't reach the game server.", true);
+      if (ready) return;            // a reconnect: already set up
+      ready = true; clearTimeout(NET.connTimer);
+      if (role === "host") {
+        $("roomCode").textContent = code;
+        $("modes").hidden = true; $("waiting").hidden = false; status("");
+      } else {
+        status("Looking for room " + code + "…");
+        send({ t: "join" });
+        NET.joinTimer = setTimeout(() => {
+          if (NET.client === c && !NET.them) backToLobby("No room with code " + code + ". Check the code on the other phone.", true);
+        }, 7000);
+      }
+    });
   });
-  peer.on("error", err => {
-    if (err && err.type === "unavailable-id" && (tries || 0) < 5) { try { peer.destroy(); } catch (e) {} return hostRoom((tries || 0) + 1); }
-    if (S.mode !== "duel") backToLobby("Couldn't create a room. Check your connection.", true);
+  c.on("message", (topic, payload) => {
+    if (NET.client !== c) return;
+    let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
+    onNet(d);
   });
-}
-
-function joinRoom(code) {
-  needPeer();
-  const peer = new Peer();
-  S.peer = peer;
-  status("Connecting to room " + code + "…");
-  peer.on("open", () => wire(peer.connect(CFG.roomPrefix + code, { reliable: true })));
-  peer.on("error", err => {
-    if (S.mode === "duel") return;
-    const m = err && err.type === "peer-unavailable" ? "No room with code " + code + "." : "Couldn't connect. Check your connection.";
-    backToLobby(m, true);
-  });
+  c.on("error", () => {});
+  NET.connTimer = setTimeout(() => {
+    if (NET.client === c && !ready) backToLobby("Couldn't reach the game server. Check your internet and try again.", true);
+  }, 12000);
 }
 
 /* ---------- Buttons ---------- */
@@ -426,15 +458,15 @@ async function begin(action) {
   setBusy(true);
   try { await prepare(); action(); }
   catch (e) { closeNet(); status(e.message || "Something went wrong.", true); }
-  if (S.mode !== "duel" && $("waiting").hidden) setBusy(false);
+  if (!NET.client && S.mode !== "duel") setBusy(false);
 }
 
 $("soloBtn").onclick = () => begin(() => startMatch("solo"));
-$("hostBtn").onclick = () => begin(() => { status("Creating room…"); hostRoom(0); });
+$("hostBtn").onclick = () => begin(() => { status("Creating room…"); openRoom(makeCode(), "host"); });
 $("joinBtn").onclick = () => {
   const code = $("codeIn").value.trim().toUpperCase();
   if (!/^[A-Z]{4}$/.test(code)) return status("Enter the 4-letter room code.", true);
-  begin(() => joinRoom(code));
+  begin(() => { status("Connecting…"); openRoom(code, "join"); });
 };
 $("cancelBtn").onclick = () => backToLobby("");
 $("quit").onclick = () => backToLobby("");
