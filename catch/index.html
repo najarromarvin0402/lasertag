@@ -344,7 +344,7 @@ function endEncounter() {
 }
 function wander(now) {
   const t = (now - E.t0) / 1000;
-  E.x = 0.5 + 0.24 * Math.sin(t * 0.9);
+  E.x = 0.5 + 0.14 * Math.sin(t * 0.9);
   const b = $("beast");
   if (!b.classList.contains("in")) b.style.transform = "translate(" + ((E.x - 0.5) * innerWidth) + "px," + (Math.sin(t * 2.4) * 10) + "px)";
   E.raf = requestAnimationFrame(wander);
@@ -392,7 +392,7 @@ function throwBall(dx, dy, vx, vy) {
   ball.style.transition = "transform .55s cubic-bezier(.2,.7,.4,1)";
   ball.style.transform = "translate(" + (endX - W * 0.5) + "px," + (endY - H * 0.84) + "px) scale(.5)";
   setTimeout(() => {
-    const beastX = E.x * W, halfW = Math.min(W, H) * 0.38 * 0.55;
+    const beastX = E.x * W, halfW = Math.min(W, H) * 0.38 * 0.7;   // generous, so small hands can hit
     const hit = strong && Math.abs(endX - beastX) < halfW;
     if (!E.s) return;
     if (!hit) {
