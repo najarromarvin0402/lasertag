@@ -28,11 +28,11 @@
   .btn:disabled{opacity:.5}
   .row{display:flex;gap:10px}
   #codeIn{flex:1;min-width:0;padding:16px;border-radius:14px;border:1px solid #263744;background:#0d151c;
-    color:var(--text);font:700 20px ui-monospace,Menlo,monospace;letter-spacing:.3em;text-transform:uppercase;text-align:center}
+    color:var(--text);font:700 20px ui-monospace,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase;text-align:center}
   #joinBtn{width:auto;padding:16px 22px}
   #status{min-height:22px;color:var(--neon);font-size:15px;text-align:center}
   #status.err{color:var(--hot)}
-  #roomCode{font:800 44px ui-monospace,Menlo,monospace;letter-spacing:.25em;text-align:center;color:var(--neon)}
+  #roomCode{font:800 44px ui-monospace,Menlo,monospace;letter-spacing:.18em;text-align:center;color:var(--neon)}
   .note{color:var(--dim);font-size:12.5px;line-height:1.45;text-align:center;margin:6px 0 0}
 
   /* HUD */
@@ -85,7 +85,7 @@
     <button class="btn primary" id="hostBtn">Create a room</button>
     <div style="height:10px"></div>
     <div class="row">
-      <input id="codeIn" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <input id="codeIn" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false">
       <button class="btn" id="joinBtn">Join</button>
     </div>
     <div style="height:10px"></div>
@@ -143,7 +143,11 @@ const CFG = {
   winScore: 5,       // eliminations needed to win a duel
   detectMs: 120,     // pause between person-detection passes
   minScore: 0.45,    // detection confidence threshold
-  relay: "wss://broker.emqx.io:8084/mqtt",
+  relays: [            // public message relays, tried in this order when creating a room
+    "wss://mqtt.eclipseprojects.io/mqtt",
+    "wss://broker.emqx.io:8084/mqtt",
+    "wss://broker.hivemq.com:8884/mqtt"
+  ],
   roomPrefix: "phone-laser-tag-v1/room/"
 };
 
@@ -402,7 +406,7 @@ function closeNet() {
     try { if (NET.topic) c.publish(NET.topic, JSON.stringify({ t: "bye", from: NET.me }), { qos: 1 }); } catch (e) {}
     try { c.end(); } catch (e) {}
   }
-  NET.client = null; NET.topic = null; NET.them = null; NET.role = null;
+  NET.client = null; NET.topic = null; NET.them = null; NET.role = null; NET.me = null;
 }
 
 function makeCode() {
@@ -411,13 +415,16 @@ function makeCode() {
   return c;
 }
 
-function openRoom(code, role) {
+// letters = 4-letter room name, relayIdx = which relay the room lives on.
+// The full code shown to players is the letters plus the relay number, e.g. "KQFM1".
+function openRoom(letters, relayIdx, role) {
   if (typeof mqtt === "undefined") throw new Error("Multiplayer didn't load. Check your connection and reload.");
-  NET.me = Math.random().toString(36).slice(2, 10);
+  const code = letters + (relayIdx + 1);
+  NET.me = NET.me || Math.random().toString(36).slice(2, 10);
   NET.them = null; NET.role = role; NET.seq = 0; NET.lastSeq = 0;
-  NET.topic = CFG.roomPrefix + code;
-  const c = mqtt.connect(CFG.relay, {
-    clientId: "plt-" + NET.me, keepalive: 10, connectTimeout: 8000, reconnectPeriod: 2000, clean: true,
+  NET.topic = CFG.roomPrefix + letters;
+  const c = mqtt.connect(CFG.relays[relayIdx], {
+    clientId: "plt-" + NET.me + "-" + relayIdx, keepalive: 10, connectTimeout: 6000, reconnectPeriod: 0, clean: true,
     will: { topic: NET.topic, payload: JSON.stringify({ t: "bye", from: NET.me }), qos: 1 }
   });
   NET.client = c;
@@ -428,6 +435,7 @@ function openRoom(code, role) {
       if (err) return backToLobby("Couldn't reach the game server.", true);
       if (ready) return;            // a reconnect: already set up
       ready = true; clearTimeout(NET.connTimer);
+      c.options.reconnectPeriod = 2000;   // from now on, recover from short drops
       if (role === "host") {
         $("roomCode").textContent = code;
         $("modes").hidden = true; $("waiting").hidden = false; status("");
@@ -446,9 +454,19 @@ function openRoom(code, role) {
     onNet(d);
   });
   c.on("error", () => {});
+  clearTimeout(NET.connTimer);
   NET.connTimer = setTimeout(() => {
-    if (NET.client === c && !ready) backToLobby("Couldn't reach the game server. Check your internet and try again.", true);
-  }, 12000);
+    if (NET.client !== c || ready) return;
+    try { c.end(true); } catch (e) {}
+    // A host can fall back to the next relay; a joiner must use the relay in the code.
+    if (role === "host" && relayIdx + 1 < CFG.relays.length) {
+      NET.client = null;
+      try { openRoom(letters, relayIdx + 1, role); } catch (e) { backToLobby("Couldn't reach the game server.", true); }
+    } else {
+      NET.client = null;
+      backToLobby("Couldn't reach the game server. Check your internet and try again.", true);
+    }
+  }, 6000);
 }
 
 /* ---------- Buttons ---------- */
@@ -462,11 +480,12 @@ async function begin(action) {
 }
 
 $("soloBtn").onclick = () => begin(() => startMatch("solo"));
-$("hostBtn").onclick = () => begin(() => { status("Creating room…"); openRoom(makeCode(), "host"); });
+$("hostBtn").onclick = () => begin(() => { status("Creating room…"); openRoom(makeCode(), 0, "host"); });
 $("joinBtn").onclick = () => {
   const code = $("codeIn").value.trim().toUpperCase();
-  if (!/^[A-Z]{4}$/.test(code)) return status("Enter the 4-letter room code.", true);
-  begin(() => { status("Connecting…"); openRoom(code, "join"); });
+  const m = /^([A-Z]{4})([1-9])$/.exec(code);
+  if (!m || Number(m[2]) > CFG.relays.length) return status("Enter the 5-character room code, like KQFM1.", true);
+  begin(() => { status("Connecting…"); openRoom(m[1], Number(m[2]) - 1, "join"); });
 };
 $("cancelBtn").onclick = () => backToLobby("");
 $("quit").onclick = () => backToLobby("");
