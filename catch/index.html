@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Number Catch</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{--sky:#2bb3ff;--grass:#35c46a;--ink:#10202b;--card:#ffffff;--sun:#ffc93c;--berry:#ff5a7a;--dim:#5d7180}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0d1b24;color:var(--ink);
+    font-family:ui-rounded,"SF Pro Rounded","Nunito",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    touch-action:manipulation;user-select:none;-webkit-user-select:none}
+  [hidden]{display:none!important}
+  button{font:inherit;color:inherit;border:0;cursor:pointer}
+  .btn{padding:14px 18px;border-radius:999px;font-weight:800;font-size:16px;background:var(--card);
+    box-shadow:0 4px 0 rgba(0,0,0,.18)}
+  .btn:active{transform:translateY(2px);box-shadow:0 2px 0 rgba(0,0,0,.18)}
+  .btn.go{background:var(--sun)}
+  .btn:disabled{opacity:.55}
+
+  /* Map screen */
+  #map{position:fixed;inset:0;background:#123244}
+  .leaflet-container{font:inherit;background:#123244}
+  .me{width:22px;height:22px;border-radius:50%;background:var(--sky);border:4px solid #fff;box-shadow:0 0 0 8px rgba(43,179,255,.28)}
+  .critter{width:64px;height:64px;display:flex;align-items:flex-end;justify-content:center;animation:hop 1.6s ease-in-out infinite;
+    filter:drop-shadow(0 5px 4px rgba(0,0,0,.4))}
+  .critter img{max-width:100%;max-height:100%}
+  @keyframes hop{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+  #bar{position:fixed;left:0;right:0;bottom:0;z-index:500;display:flex;gap:10px;justify-content:center;
+    padding:14px 14px max(16px,env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(13,27,36,.75))}
+  #topinfo{position:fixed;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));z-index:500;display:flex;justify-content:center;pointer-events:none}
+  #count{background:var(--card);border-radius:999px;padding:8px 16px;font-weight:800;box-shadow:0 4px 0 rgba(0,0,0,.18)}
+  #toast{position:fixed;left:50%;bottom:104px;z-index:900;transform:translateX(-50%);max-width:86vw;text-align:center;
+    background:rgba(16,32,43,.92);color:#fff;padding:10px 16px;border-radius:14px;font-weight:700;opacity:0;transition:opacity .2s;pointer-events:none}
+
+  /* Start + panels */
+  .panel{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+    padding:24px;text-align:center;color:#fff;background:linear-gradient(#2bb3ff,#35c46a)}
+  h1{margin:0;font-size:40px;font-weight:900;letter-spacing:.01em;text-shadow:0 4px 0 rgba(0,0,0,.18)}
+  .panel p{margin:0;max-width:340px;font-weight:600;line-height:1.4}
+  .panel .btn{color:var(--ink);min-width:230px}
+  #packInfo{font-size:14px;opacity:.95}
+
+  /* Collection */
+  #dex{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:#eef6fb}
+  #dexHead{display:flex;align-items:center;gap:10px;padding:max(14px,env(safe-area-inset-top)) 14px 12px;background:var(--sky);color:#fff}
+  #dexHead h2{margin:0;flex:1;font-size:20px;font-weight:900}
+  #dexGrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;padding:12px 12px max(20px,env(safe-area-inset-bottom))}
+  .cell{background:#fff;border-radius:16px;padding:8px 6px;text-align:center;box-shadow:0 3px 0 rgba(0,0,0,.08)}
+  .cell .pic{height:72px;display:flex;align-items:center;justify-content:center}
+  .cell img{max-width:80px;max-height:72px}
+  .cell.no img{filter:brightness(0);opacity:.28}
+  .cell b{display:block;font-size:12px;line-height:1.2;margin-top:4px}
+  .cell span{font-size:11px;color:var(--dim)}
+
+  /* Encounter */
+  #enc{position:fixed;inset:0;z-index:1000;overflow:hidden;background:linear-gradient(#7fd3ff 0%,#c9efff 45%,#6fd08f 45%,#35a85a 100%);touch-action:none}
+  #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  #encName{position:absolute;left:50%;top:max(16px,env(safe-area-inset-top));transform:translateX(-50%);white-space:nowrap;
+    background:rgba(255,255,255,.94);border-radius:999px;padding:8px 18px;font-weight:900;box-shadow:0 4px 0 rgba(0,0,0,.18)}
+  #run{position:absolute;left:14px;bottom:max(18px,env(safe-area-inset-bottom))}
+  #beast{position:absolute;left:50%;top:38%;width:38vmin;height:38vmin;margin:-19vmin 0 0 -19vmin;display:flex;align-items:flex-end;justify-content:center;
+    transition:transform .3s,opacity .3s;filter:drop-shadow(0 12px 10px rgba(0,0,0,.35))}
+  #beast img{max-width:100%;max-height:100%}
+  #beast.in{transform:scale(0);opacity:0}
+  #ball{position:absolute;left:50%;top:84%;width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:50%;
+    background:radial-gradient(circle at 34% 30%,#fff 0 12%,#6ff0d2 13% 38%,#18a98c 70%,#0b6d5b 100%);
+    border:3px solid #0a4f43;box-shadow:0 6px 12px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:30px;text-shadow:0 2px 0 rgba(0,0,0,.25)}
+  #ball.wob{animation:wob .5s ease-in-out}
+  @keyframes wob{0%,100%{transform:rotate(0)}25%{transform:rotate(-22deg)}75%{transform:rotate(22deg)}}
+  #hint{position:absolute;left:0;right:0;top:66%;text-align:center;color:#fff;font-weight:800;font-size:18px;text-shadow:0 2px 6px rgba(0,0,0,.6)}
+  #result{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
+    background:rgba(16,32,43,.72);color:#fff;text-align:center;padding:24px}
+  #result h2{margin:0;font-size:30px;font-weight:900}
+  #result img{max-width:46vmin;max-height:40vmin;filter:drop-shadow(0 10px 10px rgba(0,0,0,.4))}
+  #result .btn{color:var(--ink)}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+<div id="topinfo"><div id="count">Caught 0</div></div>
+<div id="bar">
+  <button class="btn" id="dexBtn">Collection</button>
+  <button class="btn go" id="lureBtn">Call one here</button>
+  <button class="btn" id="menuBtn">Menu</button>
+</div>
+<div id="toast"></div>
+
+<!-- Start / menu -->
+<div class="panel" id="start">
+  <h1>Number Catch</h1>
+  <p>Walk around, find the block friends on the map, and flick the ball to catch them.</p>
+  <button class="btn go" id="playBtn">Play</button>
+  <button class="btn" id="packBtn">Load sprite pack</button>
+  <div id="packInfo"></div>
+  <input type="file" id="packFile" accept=".json,application/json" hidden>
+</div>
+
+<!-- Collection -->
+<div id="dex" hidden>
+  <div id="dexHead"><h2 id="dexTitle">Collection</h2><button class="btn" id="dexClose">Back</button></div>
+  <div id="dexGrid"></div>
+</div>
+
+<!-- Encounter -->
+<div id="enc" hidden>
+  <video id="cam" playsinline muted autoplay></video>
+  <div id="encName"></div>
+  <div id="beast"><img alt=""></div>
+  <div id="hint">Flick the ball up!</div>
+  <div id="ball">★</div>
+  <button class="btn" id="run">Run</button>
+  <div id="result" hidden>
+    <h2 id="resTitle"></h2>
+    <img id="resImg" alt="">
+    <button class="btn go" id="resBtn">OK</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+"use strict";
+/* ---------- Tunables ---------- */
+const CFG = {
+  maxOnMap: 6,          // creatures kept on the map
+  spawnMin: 25, spawnMax: 120,   // metres from the player
+  reach: 70,            // how close (metres) you must be to tap one
+  lifeMs: 10 * 60000,   // a creature leaves after this long
+  topUpMs: 30000,
+  lureCooldownMs: 15000,
+  maxTries: 5           // throws that connect before it runs away
+};
+const $ = id => document.getElementById(id);
+const rand = (a, b) => a + Math.random() * (b - a);
+
+/* ---------- Creatures ----------
+   Built-in set: simple cube critters. A loaded sprite pack replaces them.
+   Each creature: { id, name, value (bigger = rarer), src (image URL) } */
+function cubeSvg(color, dark) {
+  const s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 130"><ellipse cx="60" cy="122" rx="38" ry="6" fill="rgba(0,0,0,.2)"/>` +
+    `<rect x="14" y="14" width="92" height="96" rx="18" fill="${color}" stroke="${dark}" stroke-width="6"/>` +
+    `<rect x="26" y="24" width="40" height="12" rx="6" fill="#fff" opacity=".35"/>` +
+    `<circle cx="44" cy="58" r="11" fill="#fff"/><circle cx="76" cy="58" r="11" fill="#fff"/>` +
+    `<circle cx="46" cy="60" r="5" fill="#10202b"/><circle cx="78" cy="60" r="5" fill="#10202b"/>` +
+    `<path d="M44 82 Q60 96 76 82" fill="none" stroke="#10202b" stroke-width="5" stroke-linecap="round"/></svg>`;
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s);
+}
+const BUILT_IN = [
+  ["Red Cubie", "#ff5a5a", "#b92f2f"], ["Orange Cubie", "#ff9a3c", "#b9611a"], ["Yellow Cubie", "#ffd23c", "#b98f12"],
+  ["Green Cubie", "#4fd07a", "#23874a"], ["Blue Cubie", "#4aa8ff", "#1f6fc0"], ["Purple Cubie", "#a777ff", "#6a3fc4"],
+  ["Pink Cubie", "#ff7ac0", "#c23f86"], ["Midnight Cubie", "#4a5a78", "#232d42"]
+].map((c, i) => ({ id: c[0], name: c[0], value: i, src: cubeSvg(c[1], c[2]) }));
+
+let creatures = BUILT_IN, packName = "";
+
+/* ---------- Saved data ---------- */
+let caught = {};
+try { caught = JSON.parse(localStorage.getItem("nc-caught") || "{}") || {}; } catch (e) {}
+function saveCaught() { try { localStorage.setItem("nc-caught", JSON.stringify(caught)); } catch (e) {} }
+
+// The sprite pack is a few megabytes, so it lives in IndexedDB on this phone only.
+function idb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    let req;
+    try { req = indexedDB.open("number-catch", 1); } catch (e) { return reject(e); }
+    req.onupgradeneeded = () => req.result.createObjectStore("kv");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const tx = req.result.transaction("kv", mode), out = fn(tx.objectStore("kv"));
+      tx.oncomplete = () => resolve(out && out.result);
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+}
+
+function usePack(pack) {
+  if (!pack || !Array.isArray(pack.creatures) || !pack.creatures.length) throw new Error("That file isn't a sprite pack.");
+  const list = [];
+  pack.creatures.forEach((c, i) => {
+    if (!c || typeof c.svg !== "string" || !c.svg.includes("<svg")) return;
+    const name = String(c.name || "Number " + i).slice(0, 60);
+    const url = URL.createObjectURL(new Blob([c.svg], { type: "image/svg+xml" }));
+    list.push({ id: name, name, value: Number.isFinite(c.value) ? c.value : i, src: url });
+  });
+  if (!list.length) throw new Error("No pictures found in that pack.");
+  list.sort((a, b) => a.value - b.value);
+  creatures = list; packName = String(pack.name || "Sprite pack").slice(0, 60);
+}
+
+function showPackInfo(msg) {
+  $("packInfo").textContent = msg || (packName ? packName + " loaded: " + creatures.length + " to catch." : "No sprite pack loaded yet. Using the built-in cube friends.");
+}
+
+async function loadSavedPack() {
+  try { const p = await idb("readonly", s => s.get("pack")); if (p) usePack(p); } catch (e) {}
+  showPackInfo(); updateCount();
+}
+
+$("packBtn").onclick = () => $("packFile").click();
+$("packFile").onchange = async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  showPackInfo("Loading…");
+  try {
+    const pack = JSON.parse(await f.text());
+    usePack(pack);
+    try { await idb("readwrite", s => s.put(pack, "pack")); } catch (err) {}
+    showPackInfo(); updateCount();
+    if (map) { clearSpawns(); topUp(); }
+  } catch (err) { showPackInfo(err.message || "Couldn't read that file."); }
+};
+
+/* ---------- Small helpers ---------- */
+let toastTimer = 0;
+function toast(t) { const el = $("toast"); el.textContent = t; el.style.opacity = 1; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.style.opacity = 0, 2200); }
+function updateCount() {
+  const kinds = creatures.filter(c => caught[c.id]).length;
+  $("count").textContent = "Caught " + kinds + " of " + creatures.length;
+}
+let audio = null;
+function tone(f, d, at, type) {
+  if (!audio) return;
+  try {
+    const t = audio.currentTime + (at || 0), o = audio.createOscillator(), g = audio.createGain();
+    o.type = type || "triangle"; o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + d);
+  } catch (e) {}
+}
+// Bigger numbers are rarer and harder to catch.
+function pickCreature() {
+  const w = creatures.map((c, i) => 1 / (1 + i / 6)); let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < w.length; i++) { r -= w[i]; if (r <= 0) return creatures[i]; }
+  return creatures[0];
+}
+function catchChance(c) { const i = creatures.indexOf(c), n = Math.max(1, creatures.length - 1); return 0.92 - 0.5 * (i / n); }
+
+/* ---------- Map ---------- */
+let map = null, meMarker = null, pos = null, hasGps = false, spawns = [], lastLure = 0;
+
+function offset(p, metres, bearing) {
+  const dLat = metres * Math.cos(bearing) / 111320;
+  const dLng = metres * Math.sin(bearing) / (111320 * Math.cos(p.lat * Math.PI / 180) || 1);
+  return { lat: p.lat + dLat, lng: p.lng + dLng };
+}
+function metresBetween(a, b) { return map.distance([a.lat, a.lng], [b.lat, b.lng]); }
+
+function addSpawn(minM, maxM) {
+  const c = pickCreature(), at = offset(pos, rand(minM, maxM), rand(0, Math.PI * 2));
+  const icon = L.divIcon({ className: "", iconSize: [64, 64], iconAnchor: [32, 60], html: '<div class="critter"><img alt=""></div>' });
+  const marker = L.marker([at.lat, at.lng], { icon }).addTo(map);
+  marker.getElement().querySelector("img").src = c.src;
+  const s = { c, at, marker, born: Date.now() };
+  marker.on("click", () => tapSpawn(s));
+  spawns.push(s);
+}
+function removeSpawn(s) { try { map.removeLayer(s.marker); } catch (e) {} spawns = spawns.filter(x => x !== s); }
+function clearSpawns() { spawns.slice().forEach(removeSpawn); }
+function topUp() {
+  if (!map || !pos) return;
+  spawns.slice().forEach(s => { if (Date.now() - s.born > CFG.lifeMs || metresBetween(pos, s.at) > 400) removeSpawn(s); });
+  while (spawns.length < CFG.maxOnMap) addSpawn(CFG.spawnMin, CFG.spawnMax);
+}
+function tapSpawn(s) {
+  const d = metresBetween(pos, s.at);
+  if (d > CFG.reach) return toast("Too far! Walk " + Math.round(d - CFG.reach) + " m closer.");
+  startEncounter(s);
+}
+
+function setPos(lat, lng, first) {
+  pos = { lat, lng };
+  meMarker.setLatLng([lat, lng]);
+  if (first) { map.setView([lat, lng], 18); topUp(); }
+}
+
+function startMap() {
+  if (map) return;
+  map = L.map("map", { zoomControl: false, attributionControl: true, minZoom: 15, maxZoom: 19 }).setView([0, 0], 18);
+  meMarker = L.marker([0, 0], { icon: L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 11], html: '<div class="me"></div>' }), interactive: false }).addTo(map);
+  const noGps = () => {
+    if (hasGps) return;
+    setPos(0, 0, true);
+    toast("Location is off, so friends will pop up around you. Tap “Call one here”.");
+  };
+  if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(p => {
+      const first = !hasGps;
+      if (first) {
+        hasGps = true; clearSpawns();
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+      }
+      setPos(p.coords.latitude, p.coords.longitude, first);
+    }, noGps, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
+    setTimeout(noGps, 8000);
+  } else noGps();
+  setInterval(topUp, CFG.topUpMs);
+}
+
+$("lureBtn").onclick = () => {
+  if (!pos) return toast("Finding where you are…");
+  const wait = CFG.lureCooldownMs - (Date.now() - lastLure);
+  if (wait > 0) return toast("Wait " + Math.ceil(wait / 1000) + " s to call another.");
+  lastLure = Date.now();
+  if (spawns.length >= CFG.maxOnMap + 3) removeSpawn(spawns[0]);
+  addSpawn(6, 18);
+  map.panTo([pos.lat, pos.lng]);
+  toast("A friend popped up next to you!");
+};
+
+/* ---------- Encounter ---------- */
+const E = { s: null, tries: 0, busy: false, t0: 0, raf: 0, x: 0.5, stream: null };
+
+async function startEncounter(s) {
+  E.s = s; E.tries = 0; E.busy = false; E.t0 = performance.now();
+  $("encName").textContent = "A wild " + s.c.name + "!";
+  $("beast").querySelector("img").src = s.c.src;
+  $("beast").classList.remove("in");
+  $("result").hidden = true; $("hint").textContent = "Flick the ball up!";
+  resetBall();
+  $("enc").hidden = false;
+  cancelAnimationFrame(E.raf); E.raf = requestAnimationFrame(wander);
+  tone(660, 0.12); tone(880, 0.16, 0.12);
+  // Camera behind the creature if allowed; otherwise the painted meadow shows.
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && !E.stream) {
+      E.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" } } });
+      if ($("enc").hidden) return stopCam();
+      $("cam").srcObject = E.stream; $("cam").hidden = false;
+      try { await $("cam").play(); } catch (e) {}
+    }
+  } catch (e) { $("cam").hidden = true; }
+}
+function stopCam() {
+  try { E.stream && E.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  E.stream = null; $("cam").srcObject = null;
+}
+function endEncounter() {
+  cancelAnimationFrame(E.raf);
+  $("enc").hidden = true; stopCam(); E.s = null;
+}
+function wander(now) {
+  const t = (now - E.t0) / 1000;
+  E.x = 0.5 + 0.24 * Math.sin(t * 0.9);
+  const b = $("beast");
+  if (!b.classList.contains("in")) b.style.transform = "translate(" + ((E.x - 0.5) * innerWidth) + "px," + (Math.sin(t * 2.4) * 10) + "px)";
+  E.raf = requestAnimationFrame(wander);
+}
+function resetBall() {
+  const ball = $("ball");
+  ball.style.transition = "none"; ball.style.transform = ""; ball.style.opacity = 1; ball.classList.remove("wob");
+}
+
+// Flick: track the finger on the ball, throw on release using the last bit of movement.
+let drag = null;
+$("ball").addEventListener("pointerdown", e => {
+  if (E.busy) return;
+  e.preventDefault(); try { $("ball").setPointerCapture(e.pointerId); } catch (err) {}
+  drag = { x0: e.clientX, y0: e.clientY, pts: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
+});
+$("ball").addEventListener("pointermove", e => {
+  if (!drag) return;
+  drag.pts.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+  if (drag.pts.length > 8) drag.pts.shift();
+  $("ball").style.transform = "translate(" + (e.clientX - drag.x0) + "px," + (e.clientY - drag.y0) + "px)";
+});
+function release(e) {
+  if (!drag) return;
+  const pts = drag.pts, last = pts[pts.length - 1], first = pts[0];
+  const dt = Math.max(16, last.t - first.t);
+  const vx = (last.x - first.x) / dt, vy = (last.y - first.y) / dt;   // px per ms
+  const dx = last.x - drag.x0, dy = last.y - drag.y0;
+  drag = null;
+  if (vy > -0.25 || dy > -20) { resetBall(); return; }   // not an upward flick
+  throwBall(dx, dy, vx, vy);
+}
+$("ball").addEventListener("pointerup", release);
+$("ball").addEventListener("pointercancel", () => { drag = null; resetBall(); });
+
+function throwBall(dx, dy, vx, vy) {
+  E.busy = true; $("hint").textContent = "";
+  tone(520, 0.18, 0, "sine");
+  const ball = $("ball"), W = innerWidth, H = innerHeight;
+  const startX = W * 0.5 + dx, startY = H * 0.84 + dy, targetY = H * 0.38;
+  const strong = -vy > 0.45;
+  // Where the ball crosses the creature's height, following the flick direction.
+  const endY = strong ? targetY : startY - (startY - targetY) * 0.45;
+  const endX = startX + (vx / -vy) * (startY - endY);
+  ball.style.transition = "transform .55s cubic-bezier(.2,.7,.4,1)";
+  ball.style.transform = "translate(" + (endX - W * 0.5) + "px," + (endY - H * 0.84) + "px) scale(.5)";
+  setTimeout(() => {
+    const beastX = E.x * W, halfW = Math.min(W, H) * 0.38 * 0.55;
+    const hit = strong && Math.abs(endX - beastX) < halfW;
+    if (!E.s) return;
+    if (!hit) {
+      toast(strong ? "Missed! Aim at your friend." : "Too soft! Flick faster.");
+      ball.style.transition = "opacity .2s"; ball.style.opacity = 0;
+      setTimeout(() => { resetBall(); E.busy = false; $("hint").textContent = "Flick the ball up!"; }, 350);
+      return;
+    }
+    onHit(endX, W, H);
+  }, 560);
+}
+
+function onHit(endX, W, H) {
+  const ball = $("ball"), c = E.s.c;
+  E.tries++;
+  $("beast").classList.add("in"); $("beast").style.transform = "translate(" + ((E.x - 0.5) * W) + "px,0) scale(0)";
+  tone(300, 0.2, 0, "square");
+  // Ball drops to the ground, then wobbles.
+  setTimeout(() => {
+    ball.style.transition = "transform .35s ease-in";
+    ball.style.transform = "translate(" + (endX - W * 0.5) + "px," + (H * 0.62 - H * 0.84) + "px) scale(.8)";
+  }, 250);
+  const success = Math.random() < catchChance(c);
+  const wobbles = success ? 3 : 1 + Math.floor(Math.random() * 2);
+  for (let i = 0; i < wobbles; i++) {
+    setTimeout(() => {
+      if (!E.s) return;
+      ball.classList.remove("wob"); void ball.offsetWidth;
+      ball.style.transition = "none"; ball.classList.add("wob"); tone(240, 0.08);
+    }, 800 + i * 750);
+  }
+  setTimeout(() => {
+    if (!E.s) return;
+    if (success) {
+      caught[c.id] = (caught[c.id] || 0) + 1; saveCaught(); updateCount();
+      [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.2, i * 0.13));
+      const s = E.s; removeSpawn(s);
+      showResult("You caught " + c.name + "!", c.src, "Yay!");
+    } else if (E.tries >= CFG.maxTries) {
+      const s = E.s; removeSpawn(s);
+      showResult(c.name + " ran away!", "", "OK");
+    } else {
+      tone(200, 0.25, 0, "sawtooth"); toast("Oh no, it popped out!");
+      $("beast").classList.remove("in"); resetBall(); E.busy = false; $("hint").textContent = "Try again!";
+    }
+  }, 800 + wobbles * 750 + 200);
+}
+function showResult(title, src, btn) {
+  $("resTitle").textContent = title;
+  $("resImg").hidden = !src; if (src) $("resImg").src = src;
+  $("resBtn").textContent = btn; $("result").hidden = false;
+}
+$("resBtn").onclick = () => { endEncounter(); topUp(); };
+$("run").onclick = () => endEncounter();
+
+/* ---------- Collection ---------- */
+function openDex() {
+  const g = $("dexGrid"); g.textContent = "";
+  let kinds = 0;
+  creatures.forEach(c => {
+    const n = caught[c.id] || 0; if (n) kinds++;
+    const cell = document.createElement("div"); cell.className = "cell" + (n ? "" : " no");
+    const pic = document.createElement("div"); pic.className = "pic";
+    const img = document.createElement("img"); img.loading = "lazy"; img.alt = ""; img.src = c.src; pic.appendChild(img);
+    const b = document.createElement("b"); b.textContent = n ? c.name : "???";
+    const sp = document.createElement("span"); sp.textContent = n ? "Caught " + n : "Not yet";
+    cell.append(pic, b, sp); g.appendChild(cell);
+  });
+  $("dexTitle").textContent = "Collection: " + kinds + " of " + creatures.length;
+  $("dex").hidden = false;
+}
+$("dexBtn").onclick = openDex;
+$("dexClose").onclick = () => { $("dex").hidden = true; };
+
+/* ---------- Start ---------- */
+$("playBtn").onclick = () => {
+  if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  $("start").hidden = true;
+  startMap();
+  setTimeout(() => map && map.invalidateSize(), 50);
+};
+$("menuBtn").onclick = () => { showPackInfo(); $("start").hidden = false; };
+loadSavedPack();
+</script>
+</body>
+</html>
