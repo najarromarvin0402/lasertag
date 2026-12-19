@@ -62,6 +62,17 @@
   #fire:active{transform:scale(.94)}
   #reload{pointer-events:auto;min-width:86px;padding:14px 10px;border-radius:14px;background:rgba(255,255,255,.16);font-weight:700}
 
+  /* First-person blaster */
+  #gun{position:absolute;right:-3%;bottom:-3%;width:min(72vw,360px);height:auto;pointer-events:none;
+    transform-origin:85% 100%;transition:transform .3s ease-in-out;filter:drop-shadow(0 8px 14px rgba(0,0,0,.55))}
+  #gun.kick{animation:kick .17s ease-out}
+  @keyframes kick{0%{transform:none}28%{transform:translate(9px,24px) rotate(6deg)}100%{transform:none}}
+  #gun.reloading{transform:translate(8%,58%) rotate(20deg)}
+  #gun.down{transform:translate(10%,100%) rotate(25deg)}
+  #mflash{opacity:0}
+  #gun.kick #mflash{animation:mf .1s linear}
+  @keyframes mf{0%{opacity:1}100%{opacity:0}}
+
   /* Overlay (respawn / game over) */
   #over{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
     padding:24px;background:rgba(7,9,13,.86);text-align:center}
@@ -112,6 +123,48 @@
   </div>
   <div id="cross"></div>
   <div id="msg"></div>
+  <svg id="gun" viewBox="0 0 300 300" aria-hidden="true">
+    <defs>
+      <linearGradient id="gTop" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a515c"/><stop offset="1" stop-color="#23272e"/></linearGradient>
+      <linearGradient id="gSide" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1a1d22"/><stop offset="1" stop-color="#0b0c0f"/></linearGradient>
+      <linearGradient id="gGlove" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4b525d"/><stop offset="1" stop-color="#1f2329"/></linearGradient>
+      <radialGradient id="gFlash"><stop offset="0" stop-color="#fff"/><stop offset=".35" stop-color="#ffe27a"/><stop offset="1" stop-color="#ff8a1e" stop-opacity="0"/></radialGradient>
+    </defs>
+    <!-- muzzle flash -->
+    <g id="mflash">
+      <circle cx="132" cy="58" r="62" fill="url(#gFlash)"/>
+      <polygon points="132,-6 143,42 196,22 150,58 190,98 140,76 126,128 120,74 70,92 112,56 76,16 124,42" fill="#fff6c9"/>
+    </g>
+    <!-- forearm -->
+    <polygon points="212,236 286,214 300,236 300,300 236,300" fill="url(#gGlove)"/>
+    <!-- grip -->
+    <polygon points="176,196 226,184 262,300 204,300" fill="#0d0f12"/>
+    <!-- slide: side face, top face, muzzle -->
+    <polygon points="150,58 164,56 228,196 208,204" fill="url(#gSide)"/>
+    <polygon points="116,68 150,58 208,204 162,220" fill="url(#gTop)"/>
+    <polygon points="116,68 150,58 164,56 130,52" fill="#2a2e35"/>
+    <ellipse cx="136" cy="61" rx="9" ry="4.5" transform="rotate(-16 136 61)" fill="#050607"/>
+    <!-- sights -->
+    <rect x="128" y="62" width="9" height="12" rx="1.5" transform="rotate(-17 132 68)" fill="#0a0b0d"/>
+    <circle cx="133" cy="66" r="2" fill="#35f2c0"/>
+    <rect x="160" y="182" width="11" height="14" rx="1.5" transform="rotate(-17 165 189)" fill="#0a0b0d"/>
+    <rect x="186" y="174" width="11" height="14" rx="1.5" transform="rotate(-17 191 181)" fill="#0a0b0d"/>
+    <!-- slide serrations -->
+    <g stroke="#111317" stroke-width="3" stroke-linecap="round">
+      <line x1="170" y1="150" x2="192" y2="143"/><line x1="174" y1="161" x2="196" y2="154"/>
+      <line x1="178" y1="172" x2="200" y2="165"/>
+    </g>
+    <!-- energy strip so it reads as a tag blaster -->
+    <polygon points="134,84 142,82 172,158 164,161" fill="#35f2c0" opacity=".85"/>
+    <!-- gloved hand: palm, fingers wrapped round the grip, thumb along the frame -->
+    <path d="M196,210 Q232,190 262,212 L300,262 L300,300 L214,300 Z" fill="url(#gGlove)"/>
+    <g fill="#3b414b" stroke="#15181c" stroke-width="2">
+      <rect x="160" y="214" width="54" height="21" rx="10.5" transform="rotate(-14 187 224)"/>
+      <rect x="165" y="238" width="56" height="21" rx="10.5" transform="rotate(-14 193 248)"/>
+      <rect x="172" y="262" width="56" height="21" rx="10.5" transform="rotate(-14 200 272)"/>
+      <rect x="204" y="168" width="24" height="62" rx="12" transform="rotate(-24 216 199)"/>
+    </g>
+  </svg>
   <div id="bottom">
     <div id="ammo">8<small>AMMO</small></div>
     <button id="fire">FIRE</button>
@@ -179,12 +232,57 @@ function beep(freq, endFreq, dur, type, vol) {
     o.start(t); o.stop(t + dur);
   } catch (e) {}
 }
+// Gunshot and reload are synthesised from filtered noise plus a low thump (no audio files needed).
+let noiseBuf = null;
+function noise(at, dur, vol, type, f0, f1, q) {
+  if (!audio) return;
+  try {
+    if (!noiseBuf) {
+      noiseBuf = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const t = audio.currentTime + at;
+    const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+    src.buffer = noiseBuf;
+    f.type = type; f.Q.value = q || 0.7;
+    f.frequency.setValueAtTime(f0, t);
+    if (f1) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(audio.destination);
+    src.start(t, Math.random() * 0.4); src.stop(t + dur + 0.02);
+  } catch (e) {}
+}
+function thump(at, f0, f1, dur, vol) {
+  if (!audio) return;
+  try {
+    const t = audio.currentTime + at, o = audio.createOscillator(), g = audio.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(audio.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+  } catch (e) {}
+}
 const sfx = {
-  shot:   () => beep(1400, 180, 0.16, "sawtooth", 0.18),
+  shot: () => {
+    noise(0, 0.012, 0.9, "highpass", 3000);          // crack
+    noise(0, 0.26, 0.8, "lowpass", 7000, 500);       // blast
+    noise(0.03, 0.55, 0.16, "lowpass", 1200, 200);   // echo tail
+    thump(0, 160, 45, 0.14, 0.9);                    // body
+  },
   hit:    () => { beep(880, 880, 0.07, "square", 0.2); setTimeout(() => beep(1320, 1320, 0.1, "square", 0.2), 80); },
   hurt:   () => beep(220, 60, 0.35, "sawtooth", 0.25),
-  empty:  () => beep(160, 140, 0.06, "square", 0.12),
-  reload: () => beep(300, 900, 0.25, "triangle", 0.15),
+  empty:  () => noise(0, 0.02, 0.45, "bandpass", 4200, 0, 4),   // dry click
+  reload: () => {
+    noise(0, 0.04, 0.5, "bandpass", 2600, 0, 2);  thump(0, 220, 120, 0.05, 0.3);      // magazine out
+    noise(0.75, 0.05, 0.6, "bandpass", 1500, 0, 1.5); thump(0.75, 160, 70, 0.09, 0.6); // magazine in
+    noise(1.25, 0.07, 0.5, "bandpass", 2200, 0, 3);                                    // slide back
+    noise(1.42, 0.06, 0.7, "bandpass", 3400, 0, 3); thump(1.42, 200, 90, 0.05, 0.4);   // slide forward
+  },
   win:    () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, f, 0.18, "triangle", 0.2), i * 140)),
   lose:   () => [392, 330, 262].forEach((f, i) => setTimeout(() => beep(f, f, 0.25, "triangle", 0.2), i * 200))
 };
@@ -270,6 +368,7 @@ function resetRound() {
   S.health = CFG.maxHealth; S.ammo = CFG.clip;
   S.reloading = false; S.dead = false; S.locked = false;
   $("cross").classList.remove("lock");
+  $("gun").classList.remove("reloading", "down", "kick");
 }
 
 function startMatch(mode) {
@@ -285,6 +384,8 @@ function startMatch(mode) {
 function reload() {
   if (S.reloading || S.dead || S.ammo === CFG.clip) return;
   S.reloading = true; sfx.reload(); render();
+  $("gun").classList.add("reloading");
+  setTimeout(() => { $("gun").classList.remove("reloading"); }, CFG.reloadMs - 350);
   setTimeout(() => { S.reloading = false; S.ammo = CFG.clip; render(); }, CFG.reloadMs);
 }
 
@@ -294,7 +395,8 @@ function fire() {
   if (now - S.lastShot < CFG.cooldownMs) return;
   if (S.ammo <= 0) { sfx.empty(); reload(); return; }
   S.lastShot = now; S.ammo--;
-  sfx.shot(); flash("#ffffff", 0.35); buzz(20);
+  sfx.shot(); flash("#ffffff", 0.22); buzz(30);
+  const gun = $("gun"); gun.classList.remove("kick"); void gun.getBoundingClientRect(); gun.classList.add("kick");
 
   // A shot lands if the latest detection pass (recent enough) had a person under the crosshair.
   const hit = S.locked && now - S.detAt < 600;
@@ -315,6 +417,7 @@ function takeHit(dmg) {
   sfx.hurt(); flash("#ff3b5c", 0.55); buzz([120, 60, 120]);
   if (S.health <= 0) {
     S.health = 0; S.dead = true; S.theirs++;
+    $("gun").classList.add("down");
     send({ t: "down" });
     if (S.theirs >= CFG.winScore) { render(); return endMatch(false); }
     showRespawn();
