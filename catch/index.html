@@ -220,6 +220,20 @@ function showPackInfo(msg) {
 
 async function loadSavedPack() {
   try { const p = await idb("readonly", s => s.get("pack")); if (p) usePack(p); } catch (e) {}
+  // No pack saved on this phone yet: use one sitting next to the game, if there is one.
+  if (!packName) {
+    for (const file of ["numberblocks-pack.json", "pack.json"]) {
+      try {
+        const r = await fetch(file, { cache: "no-cache" });
+        if (!r.ok) continue;
+        const pack = await r.json();
+        usePack(pack);
+        try { await idb("readwrite", s => s.put(pack, "pack")); } catch (e) {}
+        if (started) { clearSpawns(); topUp(); }
+        break;
+      } catch (e) {}
+    }
+  }
   showPackInfo(); updateCount();
 }
 
