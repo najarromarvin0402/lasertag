@@ -73,6 +73,17 @@
   #ball.wob{animation:wob .5s ease-in-out}
   @keyframes wob{0%,100%{transform:rotate(0)}25%{transform:rotate(-22deg)}75%{transform:rotate(22deg)}}
   #hint{position:absolute;left:0;right:0;top:66%;text-align:center;color:#fff;font-weight:800;font-size:18px;text-shadow:0 2px 6px rgba(0,0,0,.6)}
+  #quiz{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(16,32,43,.55)}
+  #quizCard{width:100%;max-width:420px;background:#fff;border-radius:26px;padding:18px;text-align:center;box-shadow:0 8px 0 rgba(0,0,0,.2)}
+  #quizTitle{font-weight:800;font-size:16px;color:var(--dim)}
+  #quizMeta{display:flex;justify-content:space-between;margin:8px 4px 0;font-size:26px}
+  #quizStars{color:var(--sun);letter-spacing:2px}
+  #quizLives{color:var(--berry);letter-spacing:2px}
+  #quizQ{font-size:46px;font-weight:900;margin:14px 0 16px}
+  #quizOpts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .opt{padding:18px 0;border-radius:18px;font-size:32px;font-weight:900;background:#e3f3ff;box-shadow:0 5px 0 #b5d9f2}
+  .opt.good{background:#8be3a6;box-shadow:0 5px 0 #4fb873}
+  .opt.bad{background:#ff9aae;box-shadow:0 5px 0 #d85c76}
   #result{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
     background:rgba(16,32,43,.72);color:#fff;text-align:center;padding:24px}
   #result h2{margin:0;font-size:30px;font-weight:900}
@@ -99,7 +110,7 @@
 <!-- Start / menu -->
 <div class="panel" id="start">
   <h1>Number Catch</h1>
-  <p>Look around your room to find the block friends, then flick the ball to catch them. No need to go outside.</p>
+  <p>Look around your room to find the block friends, then flick the ball and answer 5 maths questions to catch them. No need to go outside.</p>
   <button class="btn go" id="playBtn">Play</button>
   <button class="btn" id="packBtn">Load sprite pack</button>
   <div id="packInfo"></div>
@@ -119,6 +130,14 @@
   <div id="hint">Flick the ball up!</div>
   <div id="ball">★</div>
   <button class="btn" id="run">Run</button>
+  <div id="quiz" hidden>
+    <div id="quizCard">
+      <div id="quizTitle"></div>
+      <div id="quizMeta"><span id="quizStars"></span><span id="quizLives"></span></div>
+      <div id="quizQ"></div>
+      <div id="quizOpts"></div>
+    </div>
+  </div>
   <div id="result" hidden>
     <h2 id="resTitle"></h2>
     <img id="resImg" alt="">
@@ -132,6 +151,8 @@
 const CFG = {
   maxOnMap: 5,          // friends hiding around the room at once
   lureCooldownMs: 5000,
+  quizNeed: 5,          // right answers needed to catch
+  quizLives: 3,         // wrong answers allowed before it pops out
   maxTries: 5           // throws that connect before it runs away
 };
 const $ = id => document.getElementById(id);
@@ -343,7 +364,7 @@ function startEncounter(s) {
   $("encName").textContent = "A wild " + s.c.name + "!";
   $("beast").querySelector("img").src = s.c.src;
   $("beast").classList.remove("in");
-  $("result").hidden = true; $("hint").textContent = "Flick the ball up!";
+  $("result").hidden = true; $("quiz").hidden = true; $("hint").textContent = "Flick the ball up!";
   resetBall();
   $("enc").hidden = false; $("look").hidden = true;
   cancelAnimationFrame(E.raf); E.raf = requestAnimationFrame(wander);
@@ -417,39 +438,95 @@ function throwBall(dx, dy, vx, vy) {
 }
 
 function onHit(endX, W, H) {
-  const ball = $("ball"), c = E.s.c;
+  const ball = $("ball");
   E.tries++;
   $("beast").classList.add("in"); $("beast").style.transform = "translate(" + ((E.x - 0.5) * W) + "px,0) scale(0)";
   tone(300, 0.2, 0, "square");
-  // Ball drops to the ground, then wobbles.
+  // Ball drops to the ground and wobbles, then the maths questions decide the catch.
   setTimeout(() => {
     ball.style.transition = "transform .35s ease-in";
     ball.style.transform = "translate(" + (endX - W * 0.5) + "px," + (H * 0.62 - H * 0.84) + "px) scale(.8)";
   }, 250);
-  const success = Math.random() < catchChance(c);
-  const wobbles = success ? 3 : 1 + Math.floor(Math.random() * 2);
-  for (let i = 0; i < wobbles; i++) {
-    setTimeout(() => {
-      if (!E.s) return;
-      ball.classList.remove("wob"); void ball.offsetWidth;
-      ball.style.transition = "none"; ball.classList.add("wob"); tone(240, 0.08);
-    }, 800 + i * 750);
-  }
   setTimeout(() => {
     if (!E.s) return;
-    if (success) {
-      caught[c.id] = (caught[c.id] || 0) + 1; saveCaught(); updateCount();
-      [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.2, i * 0.13));
-      const s = E.s; removeSpawn(s);
-      showResult("You caught " + c.name + "!", c.src, "Yay!");
-    } else if (E.tries >= CFG.maxTries) {
-      const s = E.s; removeSpawn(s);
-      showResult(c.name + " ran away!", "", "OK");
-    } else {
-      tone(200, 0.25, 0, "sawtooth"); toast("Oh no, it popped out!");
-      $("beast").classList.remove("in"); resetBall(); E.busy = false; $("hint").textContent = "Try again!";
-    }
-  }, 800 + wobbles * 750 + 200);
+    ball.style.transition = "none"; ball.classList.add("wob"); tone(240, 0.08);
+  }, 750);
+  setTimeout(() => { if (E.s) openQuiz(); }, 1300);
+}
+
+/* ---------- Maths questions: 5 right answers to keep the catch ---------- */
+const Q = { right: 0, lives: 0, cur: null, lock: false };
+
+// Questions are built around the number being caught, so bigger numbers give harder sums.
+function makeQuestion(value) {
+  const v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+  const a = 1 + Math.floor(Math.random() * (v < 10 ? 5 : 9));
+  const kind = Math.floor(Math.random() * 4);
+  let text, ans;
+  if (kind === 0) { text = v + " + " + a; ans = v + a; }
+  else if (kind === 1 && v >= a) { text = v + " − " + a; ans = v - a; }
+  else if (kind === 2) { const b = Math.floor(Math.random() * (v + 1)); text = b + " + " + (v - b); ans = v; }
+  else { text = (v + a) + " − " + a; ans = v; }
+  const opts = new Set([ans]);
+  const near = [1, -1, 2, -2, 3, -3, 10, -10];
+  let guard = 0;
+  while (opts.size < 4 && guard++ < 50) {
+    const o = ans + near[Math.floor(Math.random() * near.length)];
+    if (o >= 0) opts.add(o);
+  }
+  return { text: text + " = ?", ans, opts: [...opts].sort(() => Math.random() - 0.5) };
+}
+
+function drawQuiz() {
+  $("quizStars").textContent = "★".repeat(Q.right) + "☆".repeat(CFG.quizNeed - Q.right);
+  $("quizLives").textContent = "♥".repeat(Q.lives) + "♡".repeat(CFG.quizLives - Q.lives);
+  $("quizQ").textContent = Q.cur.text;
+  const box = $("quizOpts"); box.textContent = "";
+  Q.cur.opts.forEach(o => {
+    const b = document.createElement("button"); b.className = "opt"; b.textContent = o;
+    b.onclick = () => answer(o, b);
+    box.appendChild(b);
+  });
+}
+function openQuiz() {
+  Q.right = 0; Q.lives = CFG.quizLives; Q.lock = false; Q.cur = makeQuestion(E.s.c.value);
+  $("quizTitle").textContent = "Answer " + CFG.quizNeed + " to catch " + E.s.c.name + "!";
+  drawQuiz(); $("quiz").hidden = false;
+}
+function answer(o, btn) {
+  if (Q.lock || !E.s) return;
+  Q.lock = true;
+  const ok = o === Q.cur.ans;
+  btn.classList.add(ok ? "good" : "bad");
+  if (ok) { Q.right++; tone(784, 0.12); tone(1047, 0.16, 0.1); }
+  else {
+    Q.lives--; tone(200, 0.25, 0, "sawtooth");
+    [...$("quizOpts").children].forEach(b => { if (Number(b.textContent) === Q.cur.ans) b.classList.add("good"); });
+  }
+  $("quizStars").textContent = "★".repeat(Q.right) + "☆".repeat(CFG.quizNeed - Q.right);
+  $("quizLives").textContent = "♥".repeat(Q.lives) + "♡".repeat(CFG.quizLives - Q.lives);
+  setTimeout(() => {
+    if (!E.s) return;
+    if (Q.right >= CFG.quizNeed) return quizDone(true);
+    if (Q.lives <= 0) return quizDone(false);
+    Q.cur = makeQuestion(E.s.c.value); Q.lock = false; drawQuiz();
+  }, ok ? 650 : 1400);
+}
+function quizDone(won) {
+  $("quiz").hidden = true;
+  const c = E.s.c;
+  if (won) {
+    caught[c.id] = (caught[c.id] || 0) + 1; saveCaught(); updateCount();
+    [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.2, i * 0.13));
+    removeSpawn(E.s);
+    showResult("You caught " + c.name + "!", c.src, "Yay!");
+  } else if (E.tries >= CFG.maxTries) {
+    removeSpawn(E.s);
+    showResult(c.name + " ran away!", "", "OK");
+  } else {
+    toast("Oh no, it popped out! Throw again.");
+    $("beast").classList.remove("in"); resetBall(); E.busy = false; $("hint").textContent = "Try again!";
+  }
 }
 function showResult(title, src, btn) {
   $("resTitle").textContent = title;
