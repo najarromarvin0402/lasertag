@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Phone Laser Tag</title>
+<style>
+  :root{--neon:#35f2c0;--hot:#ff3b5c;--ink:#07090d;--panel:rgba(7,9,13,.72);--text:#eef4f8;--dim:#9fb0bd}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--ink);color:var(--text);overflow:hidden;
+    font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    touch-action:manipulation;user-select:none;-webkit-user-select:none}
+  #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+  #flash{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .25s}
+  [hidden]{display:none!important}
+  button{font:inherit;color:inherit;border:0;cursor:pointer}
+
+  /* Lobby */
+  #lobby{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;gap:14px;
+    padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));
+    background:radial-gradient(120% 80% at 50% 0%,#12202b 0%,var(--ink) 70%);overflow:auto}
+  h1{margin:0;font-size:34px;letter-spacing:.04em;text-transform:uppercase;font-weight:800}
+  h1 span{color:var(--neon)}
+  .sub{margin:0 0 8px;color:var(--dim);font-size:15px;line-height:1.4}
+  .btn{display:block;width:100%;padding:16px;border-radius:14px;font-size:17px;font-weight:700;
+    background:#16222c;border:1px solid #263744}
+  .btn.primary{background:var(--neon);color:#04130f;border-color:var(--neon)}
+  .btn:disabled{opacity:.5}
+  .row{display:flex;gap:10px}
+  #codeIn{flex:1;min-width:0;padding:16px;border-radius:14px;border:1px solid #263744;background:#0d151c;
+    color:var(--text);font:700 20px ui-monospace,Menlo,monospace;letter-spacing:.3em;text-transform:uppercase;text-align:center}
+  #joinBtn{width:auto;padding:16px 22px}
+  #status{min-height:22px;color:var(--neon);font-size:15px;text-align:center}
+  #status.err{color:var(--hot)}
+  #roomCode{font:800 44px ui-monospace,Menlo,monospace;letter-spacing:.25em;text-align:center;color:var(--neon)}
+  .note{color:var(--dim);font-size:12.5px;line-height:1.45;text-align:center;margin:6px 0 0}
+
+  /* HUD */
+  #hud{position:fixed;inset:0;pointer-events:none}
+  #top{position:absolute;left:0;right:0;top:0;display:flex;gap:10px;align-items:center;
+    padding:max(10px,env(safe-area-inset-top)) 12px 10px;background:linear-gradient(var(--panel),transparent)}
+  #hpWrap{flex:1;height:14px;border-radius:8px;background:rgba(255,255,255,.16);overflow:hidden}
+  #hp{height:100%;width:100%;background:var(--neon);transition:width .2s,background .2s}
+  #score{font:800 18px ui-monospace,Menlo,monospace;white-space:nowrap}
+  #quit{pointer-events:auto;background:rgba(255,255,255,.14);border-radius:10px;padding:6px 10px;font-size:13px}
+  #cross{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;
+    border:2px solid rgba(255,255,255,.85);border-radius:50%;transition:transform .12s,border-color .12s}
+  #cross::before,#cross::after{content:"";position:absolute;background:rgba(255,255,255,.85)}
+  #cross::before{left:50%;top:-10px;bottom:-10px;width:2px;margin-left:-1px}
+  #cross::after{top:50%;left:-10px;right:-10px;height:2px;margin-top:-1px}
+  #cross.lock{border-color:var(--hot);transform:scale(.78)}
+  #cross.lock::before,#cross.lock::after{background:var(--hot)}
+  #msg{position:absolute;left:0;right:0;top:calc(50% + 56px);text-align:center;font-weight:800;font-size:20px;
+    text-shadow:0 2px 8px #000;opacity:0;transition:opacity .2s}
+  #bottom{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:flex-end;justify-content:space-between;
+    padding:20px 18px max(22px,env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--panel))}
+  #ammo{font:800 26px ui-monospace,Menlo,monospace;min-width:86px}
+  #ammo small{display:block;font:600 11px system-ui;color:var(--dim);letter-spacing:.12em}
+  #fire{pointer-events:auto;width:108px;height:108px;border-radius:50%;background:var(--hot);color:#fff;
+    font-weight:800;font-size:18px;letter-spacing:.08em;border:4px solid rgba(255,255,255,.85);
+    box-shadow:0 0 28px rgba(255,59,92,.6)}
+  #fire:active{transform:scale(.94)}
+  #reload{pointer-events:auto;min-width:86px;padding:14px 10px;border-radius:14px;background:rgba(255,255,255,.16);font-weight:700}
+
+  /* Overlay (respawn / game over) */
+  #over{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
+    padding:24px;background:rgba(7,9,13,.86);text-align:center}
+  #overTitle{font-size:32px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+  #overSub{color:var(--dim);font-size:16px}
+  #over .btn{max-width:280px}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<video id="cam" playsinline muted autoplay></video>
+<div id="flash"></div>
+
+<!-- Lobby -->
+<div id="lobby">
+  <h1>Phone <span>Laser Tag</span></h1>
+  <p class="sub">Aim the crosshair at a person and fire. First to 5 tags wins.</p>
+
+  <div id="modes">
+    <button class="btn primary" id="hostBtn">Create a room</button>
+    <div style="height:10px"></div>
+    <div class="row">
+      <input id="codeIn" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <button class="btn" id="joinBtn">Join</button>
+    </div>
+    <div style="height:10px"></div>
+    <button class="btn" id="soloBtn">Practice solo</button>
+  </div>
+
+  <div id="waiting" hidden>
+    <p class="sub" style="text-align:center;margin:0">Room code</p>
+    <div id="roomCode">----</div>
+    <p class="sub" style="text-align:center">Waiting for the other player to join…</p>
+    <button class="btn" id="cancelBtn">Cancel</button>
+  </div>
+
+  <div id="status"></div>
+  <p class="note">Play in an open space and watch where you're walking. Only tag people who are playing.</p>
+</div>
+
+<!-- HUD -->
+<div id="hud" hidden>
+  <div id="top">
+    <div id="hpWrap"><div id="hp"></div></div>
+    <div id="score">0 : 0</div>
+    <button id="quit">Quit</button>
+  </div>
+  <div id="cross"></div>
+  <div id="msg"></div>
+  <div id="bottom">
+    <div id="ammo">8<small>AMMO</small></div>
+    <button id="fire">FIRE</button>
+    <button id="reload">Reload</button>
+  </div>
+</div>
+
+<!-- Overlay -->
+<div id="over" hidden>
+  <div id="overTitle"></div>
+  <div id="overSub"></div>
+  <button class="btn primary" id="againBtn" hidden>Play again</button>
+  <button class="btn" id="exitBtn" hidden>Back to lobby</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+"use strict";
+/* ---------- Tunables: change these to rebalance the game ---------- */
+const CFG = {
+  maxHealth: 100,
+  damage: 25,        // health lost per tag (4 tags = out)
+  clip: 8,           // shots before reload
+  reloadMs: 1800,
+  cooldownMs: 350,   // minimum time between shots
+  respawnMs: 5000,
+  winScore: 5,       // eliminations needed to win a duel
+  detectMs: 120,     // pause between person-detection passes
+  minScore: 0.45,    // detection confidence threshold
+  roomPrefix: "phone-laser-tag-v1-"
+};
+
+const $ = id => document.getElementById(id);
+const video = $("cam");
+
+const S = {
+  mode: null,          // "solo" | "duel"
+  running: false,
+  health: CFG.maxHealth, ammo: CFG.clip,
+  reloading: false, dead: false, finished: false,
+  lastShot: 0, mine: 0, theirs: 0,
+  locked: false, detAt: 0, detBusy: false,
+  peer: null, conn: null
+};
+
+let model = null, stream = null, audio = null, wakeLock = null;
+
+/* ---------- Sound and feedback ---------- */
+function beep(freq, endFreq, dur, type, vol) {
+  if (!audio) return;
+  try {
+    const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+    o.type = type || "square";
+    o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(endFreq, 1), t + dur);
+    g.gain.setValueAtTime(vol || 0.15, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(audio.destination);
+    o.start(t); o.stop(t + dur);
+  } catch (e) {}
+}
+const sfx = {
+  shot:   () => beep(1400, 180, 0.16, "sawtooth", 0.18),
+  hit:    () => { beep(880, 880, 0.07, "square", 0.2); setTimeout(() => beep(1320, 1320, 0.1, "square", 0.2), 80); },
+  hurt:   () => beep(220, 60, 0.35, "sawtooth", 0.25),
+  empty:  () => beep(160, 140, 0.06, "square", 0.12),
+  reload: () => beep(300, 900, 0.25, "triangle", 0.15),
+  win:    () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, f, 0.18, "triangle", 0.2), i * 140)),
+  lose:   () => [392, 330, 262].forEach((f, i) => setTimeout(() => beep(f, f, 0.25, "triangle", 0.2), i * 200))
+};
+function buzz(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} }
+function flash(color, strength) {
+  const f = $("flash");
+  f.style.transition = "none"; f.style.background = color; f.style.opacity = strength;
+  requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = "opacity .3s"; f.style.opacity = 0; }));
+}
+let msgTimer = 0;
+function say(text, color) {
+  const m = $("msg");
+  m.textContent = text; m.style.color = color || "#fff"; m.style.opacity = 1;
+  clearTimeout(msgTimer); msgTimer = setTimeout(() => { m.style.opacity = 0; }, 900);
+}
+function status(text, isErr) {
+  const s = $("status"); s.textContent = text || ""; s.classList.toggle("err", !!isErr);
+}
+
+/* ---------- Camera + person detector ---------- */
+async function prepare() {
+  if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (audio && audio.state === "suspended") { try { await audio.resume(); } catch (e) {} }
+
+  if (!stream) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("This page can't reach the camera. Open it over https in Chrome or Safari.");
+    }
+    status("Starting camera…");
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+    } catch (e) {
+      throw new Error("Camera permission was blocked. Allow the camera for this page and try again.");
+    }
+    video.srcObject = stream;
+    try { await video.play(); } catch (e) {}
+  }
+  if (!model) {
+    if (typeof cocoSsd === "undefined") throw new Error("The detector didn't load. Check your connection and reload.");
+    status("Loading person detector (first time takes a few seconds)…");
+    model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+  }
+  status("");
+}
+
+async function detectLoop() {
+  if (!S.running) return;
+  if (video.readyState >= 2 && !S.detBusy && !S.dead) {
+    S.detBusy = true;
+    try {
+      const preds = await model.detect(video, 10, CFG.minScore);
+      const cx = video.videoWidth / 2, cy = video.videoHeight / 2;
+      // The crosshair sits at the centre of the screen, which is also the centre of the
+      // video frame (object-fit: cover crops evenly), so we test the frame centre.
+      S.locked = preds.some(p => {
+        if (p.class !== "person") return false;
+        const [x, y, w, h] = p.bbox, inset = w * 0.12;
+        return cx > x + inset && cx < x + w - inset && cy > y && cy < y + h;
+      });
+      S.detAt = performance.now();
+      $("cross").classList.toggle("lock", S.locked);
+    } catch (e) {}
+    S.detBusy = false;
+  }
+  setTimeout(detectLoop, CFG.detectMs);
+}
+
+/* ---------- Game ---------- */
+function render() {
+  const pct = Math.max(0, S.health) / CFG.maxHealth * 100;
+  $("hp").style.width = pct + "%";
+  $("hp").style.background = pct > 50 ? "var(--neon)" : pct > 25 ? "#ffc247" : "var(--hot)";
+  $("ammo").firstChild.nodeValue = S.reloading ? "…" : String(S.ammo);
+  $("score").textContent = S.mode === "solo" ? "Tags " + S.mine : S.mine + " : " + S.theirs;
+}
+
+function resetRound() {
+  S.health = CFG.maxHealth; S.ammo = CFG.clip;
+  S.reloading = false; S.dead = false; S.locked = false;
+  $("cross").classList.remove("lock");
+}
+
+function startMatch(mode) {
+  S.mode = mode; S.mine = 0; S.theirs = 0; S.finished = false;
+  resetRound();
+  $("lobby").hidden = true; $("over").hidden = true; $("hud").hidden = false;
+  render();
+  if (!S.running) { S.running = true; detectLoop(); }
+  try { navigator.wakeLock && navigator.wakeLock.request("screen").then(w => { wakeLock = w; }).catch(() => {}); } catch (e) {}
+  say(mode === "solo" ? "Practice: tag anyone" : "Go!", "var(--neon)");
+}
+
+function reload() {
+  if (S.reloading || S.dead || S.ammo === CFG.clip) return;
+  S.reloading = true; sfx.reload(); render();
+  setTimeout(() => { S.reloading = false; S.ammo = CFG.clip; render(); }, CFG.reloadMs);
+}
+
+function fire() {
+  const now = performance.now();
+  if (!S.running || S.dead || S.finished || S.reloading) return;
+  if (now - S.lastShot < CFG.cooldownMs) return;
+  if (S.ammo <= 0) { sfx.empty(); reload(); return; }
+  S.lastShot = now; S.ammo--;
+  sfx.shot(); flash("#ffffff", 0.35); buzz(20);
+
+  // A shot lands if the latest detection pass (recent enough) had a person under the crosshair.
+  const hit = S.locked && now - S.detAt < 600;
+  if (hit) {
+    sfx.hit(); say("HIT", "var(--neon)");
+    if (S.mode === "solo") S.mine++;
+    else send({ t: "hit", dmg: CFG.damage });
+  } else {
+    say("miss", "rgba(255,255,255,.7)");
+  }
+  if (S.ammo === 0) reload();
+  render();
+}
+
+function takeHit(dmg) {
+  if (S.dead || S.finished) return;
+  S.health -= dmg;
+  sfx.hurt(); flash("#ff3b5c", 0.55); buzz([120, 60, 120]);
+  if (S.health <= 0) {
+    S.health = 0; S.dead = true; S.theirs++;
+    send({ t: "down" });
+    if (S.theirs >= CFG.winScore) { render(); return endMatch(false); }
+    showRespawn();
+  }
+  render();
+}
+
+function showRespawn() {
+  let left = Math.round(CFG.respawnMs / 1000);
+  $("overTitle").textContent = "You're out";
+  $("againBtn").hidden = true; $("exitBtn").hidden = true;
+  $("over").hidden = false;
+  const tick = () => {
+    if (S.finished || !S.running) return;
+    if (left <= 0) { resetRound(); $("over").hidden = true; render(); say("Back in!", "var(--neon)"); return; }
+    $("overSub").textContent = "Respawning in " + left + "…";
+    left--; setTimeout(tick, 1000);
+  };
+  tick();
+}
+
+function endMatch(won) {
+  S.finished = true;
+  won ? sfx.win() : sfx.lose();
+  $("overTitle").textContent = won ? "You win" : "You lose";
+  $("overSub").textContent = "Final score " + S.mine + " : " + S.theirs;
+  $("againBtn").hidden = false; $("exitBtn").hidden = false;
+  $("over").hidden = false;
+}
+
+function backToLobby(message, isErr) {
+  S.running = false; S.finished = false; S.mode = null;
+  closeNet();
+  try { wakeLock && wakeLock.release(); } catch (e) {}
+  wakeLock = null;
+  $("hud").hidden = true; $("over").hidden = true; $("lobby").hidden = false;
+  $("waiting").hidden = true; $("modes").hidden = false;
+  setBusy(false);
+  status(message || "", isErr);
+}
+
+/* ---------- Two-phone link (peer to peer, no game server needed) ---------- */
+function send(obj) { try { S.conn && S.conn.open && S.conn.send(obj); } catch (e) {} }
+
+function onData(d) {
+  if (!d || typeof d !== "object") return;
+  if (d.t === "hit") takeHit(Math.min(Number(d.dmg) || CFG.damage, CFG.maxHealth));
+  else if (d.t === "down") {
+    S.mine++; render(); say("Tagged out!", "var(--neon)"); buzz(200);
+    if (S.mine >= CFG.winScore) endMatch(true);
+  }
+  else if (d.t === "again") startMatch("duel");
+}
+
+function wire(conn) {
+  S.conn = conn;
+  conn.on("open", () => startMatch("duel"));
+  conn.on("data", onData);
+  conn.on("close", () => { if (S.mode === "duel") backToLobby("The other player left.", true); });
+  conn.on("error", () => { if (S.mode === "duel") backToLobby("Connection lost.", true); });
+}
+
+function closeNet() {
+  try { S.conn && S.conn.close(); } catch (e) {}
+  try { S.peer && S.peer.destroy(); } catch (e) {}
+  S.conn = null; S.peer = null;
+}
+
+function makeCode() {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ"; let c = "";
+  for (let i = 0; i < 4; i++) c += letters[Math.floor(Math.random() * letters.length)];
+  return c;
+}
+
+function needPeer() {
+  if (typeof Peer === "undefined") throw new Error("Multiplayer didn't load. Check your connection and reload.");
+}
+
+function hostRoom(tries) {
+  needPeer();
+  const code = makeCode();
+  const peer = new Peer(CFG.roomPrefix + code);
+  S.peer = peer;
+  peer.on("open", () => {
+    $("roomCode").textContent = code;
+    $("modes").hidden = true; $("waiting").hidden = false; status("");
+  });
+  peer.on("connection", conn => {
+    if (S.conn) { try { conn.close(); } catch (e) {} return; }  // room is full
+    wire(conn);
+  });
+  peer.on("error", err => {
+    if (err && err.type === "unavailable-id" && (tries || 0) < 5) { try { peer.destroy(); } catch (e) {} return hostRoom((tries || 0) + 1); }
+    if (S.mode !== "duel") backToLobby("Couldn't create a room. Check your connection.", true);
+  });
+}
+
+function joinRoom(code) {
+  needPeer();
+  const peer = new Peer();
+  S.peer = peer;
+  status("Connecting to room " + code + "…");
+  peer.on("open", () => wire(peer.connect(CFG.roomPrefix + code, { reliable: true })));
+  peer.on("error", err => {
+    if (S.mode === "duel") return;
+    const m = err && err.type === "peer-unavailable" ? "No room with code " + code + "." : "Couldn't connect. Check your connection.";
+    backToLobby(m, true);
+  });
+}
+
+/* ---------- Buttons ---------- */
+function setBusy(b) { ["hostBtn", "joinBtn", "soloBtn"].forEach(id => { $(id).disabled = b; }); }
+
+async function begin(action) {
+  setBusy(true);
+  try { await prepare(); action(); }
+  catch (e) { closeNet(); status(e.message || "Something went wrong.", true); }
+  if (S.mode !== "duel" && $("waiting").hidden) setBusy(false);
+}
+
+$("soloBtn").onclick = () => begin(() => startMatch("solo"));
+$("hostBtn").onclick = () => begin(() => { status("Creating room…"); hostRoom(0); });
+$("joinBtn").onclick = () => {
+  const code = $("codeIn").value.trim().toUpperCase();
+  if (!/^[A-Z]{4}$/.test(code)) return status("Enter the 4-letter room code.", true);
+  begin(() => joinRoom(code));
+};
+$("cancelBtn").onclick = () => backToLobby("");
+$("quit").onclick = () => backToLobby("");
+$("exitBtn").onclick = () => backToLobby("");
+$("againBtn").onclick = () => {
+  if (S.mode === "duel") send({ t: "again" });
+  startMatch(S.mode || "solo");
+};
+$("fire").addEventListener("pointerdown", e => { e.preventDefault(); fire(); });
+$("reload").addEventListener("pointerdown", e => { e.preventDefault(); reload(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && S.running && navigator.wakeLock) {
+    navigator.wakeLock.request("screen").then(w => { wakeLock = w; }).catch(() => {});
+  }
+});
+</script>
+</body>
+</html>
