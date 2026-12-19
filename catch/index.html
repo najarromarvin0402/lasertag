@@ -79,8 +79,9 @@
   #quizMeta{display:flex;justify-content:space-between;margin:8px 4px 0;font-size:26px}
   #quizStars{color:var(--sun);letter-spacing:2px}
   #quizLives{color:var(--berry);letter-spacing:2px}
-  #quizQ{font-size:46px;font-weight:900;margin:14px 0 16px}
-  #quizOpts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  #quizPic{margin:12px 0 0;font-size:34px;line-height:1.15;letter-spacing:6px;color:var(--sky);white-space:pre-wrap;word-break:break-all}
+  #quizQ{font-size:38px;font-weight:900;margin:10px 0 16px}
+  #quizOpts{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:12px}
   .opt{padding:18px 0;border-radius:18px;font-size:32px;font-weight:900;background:#e3f3ff;box-shadow:0 5px 0 #b5d9f2}
   .opt.good{background:#8be3a6;box-shadow:0 5px 0 #4fb873}
   .opt.bad{background:#ff9aae;box-shadow:0 5px 0 #d85c76}
@@ -134,6 +135,7 @@
     <div id="quizCard">
       <div id="quizTitle"></div>
       <div id="quizMeta"><span id="quizStars"></span><span id="quizLives"></span></div>
+      <div id="quizPic"></div>
       <div id="quizQ"></div>
       <div id="quizOpts"></div>
     </div>
@@ -457,30 +459,42 @@ function onHit(endX, W, H) {
 /* ---------- Maths questions: 5 right answers to keep the catch ---------- */
 const Q = { right: 0, lives: 0, cur: null, lock: false };
 
-// Questions are built around the number being caught, so bigger numbers give harder sums.
+// Beginner questions: counting, what comes next, which is bigger, and tiny sums with dots to count.
+// Everything stays within 0 to 10. Small numbers being caught show up in their own questions.
 function makeQuestion(value) {
-  const v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
-  const a = 1 + Math.floor(Math.random() * (v < 10 ? 5 : 9));
-  const kind = Math.floor(Math.random() * 4);
-  let text, ans;
-  if (kind === 0) { text = v + " + " + a; ans = v + a; }
-  else if (kind === 1 && v >= a) { text = v + " − " + a; ans = v - a; }
-  else if (kind === 2) { const b = Math.floor(Math.random() * (v + 1)); text = b + " + " + (v - b); ans = v; }
-  else { text = (v + a) + " − " + a; ans = v; }
-  const opts = new Set([ans]);
-  const near = [1, -1, 2, -2, 3, -3, 10, -10];
-  let guard = 0;
-  while (opts.size < 4 && guard++ < 50) {
-    const o = ans + near[Math.floor(Math.random() * near.length)];
-    if (o >= 0) opts.add(o);
+  const R = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  const v = Math.round(Number(value));
+  const own = v >= 1 && v <= 9 && Math.random() < 0.5 ? v : null;   // use the caught number half the time
+  const dots = n => "●".repeat(n);
+  const kind = R(0, 4);
+  let text, pic = "", ans, opts = null;
+  if (kind === 0) {                       // count the dots
+    ans = own || R(1, 10); text = "How many dots?"; pic = dots(ans);
+  } else if (kind === 1) {                // what comes next
+    const n = own || R(0, 9); ans = n + 1; text = "What comes after " + n + "?";
+  } else if (kind === 2) {                // which is bigger
+    const a = own || R(0, 10); let b = R(0, 10); if (b === a) b = a === 10 ? 9 : a + 1;
+    ans = Math.max(a, b); text = "Which is bigger?"; opts = [a, b];
+  } else if (kind === 3) {                // add, with dots to count
+    const a = R(1, 4), b = R(1, 5 - Math.min(a, 4) + 1);
+    ans = a + b; text = a + " + " + b + " = ?"; pic = dots(a) + "  +  " + dots(b);
+  } else {                                // take away, within 5
+    const a = R(2, 5), b = R(1, a - 1);
+    ans = a - b; text = a + " − " + b + " = ?"; pic = dots(a);
   }
-  return { text: text + " = ?", ans, opts: [...opts].sort(() => Math.random() - 0.5) };
+  if (!opts) {
+    const set = new Set([ans]); let guard = 0;
+    while (set.size < 3 && guard++ < 50) { const o = ans + R(-2, 2); if (o >= 0 && o <= 11) set.add(o); }
+    opts = [...set].sort(() => Math.random() - 0.5);
+  }
+  return { text, pic, ans, opts };
 }
 
 function drawQuiz() {
   $("quizStars").textContent = "★".repeat(Q.right) + "☆".repeat(CFG.quizNeed - Q.right);
   $("quizLives").textContent = "♥".repeat(Q.lives) + "♡".repeat(CFG.quizLives - Q.lives);
   $("quizQ").textContent = Q.cur.text;
+  $("quizPic").textContent = Q.cur.pic; $("quizPic").hidden = !Q.cur.pic;
   const box = $("quizOpts"); box.textContent = "";
   Q.cur.opts.forEach(o => {
     const b = document.createElement("button"); b.className = "opt"; b.textContent = o;
