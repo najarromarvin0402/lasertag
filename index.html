@@ -73,6 +73,26 @@
   #gun.kick #mflash{animation:mf .1s linear}
   @keyframes mf{0%{opacity:1}100%{opacity:0}}
 
+  /* Third-person player seen from behind */
+  #avatar{position:absolute;left:50%;bottom:92px;height:min(36vh,300px);width:auto;pointer-events:none;
+    transform:translateX(-80%);transition:transform .35s ease-in;filter:drop-shadow(0 10px 14px rgba(0,0,0,.6))}
+  #avatar.down{transform:translate(-80%,140%)}
+  #legL,#legR,#armL{transform-box:fill-box;transform-origin:50% 0}
+  #tpArm{transform-box:fill-box;transform-origin:0 100%;transition:transform .25s}
+  #avatar.walking #tpBody{animation:tpBob .5s ease-in-out infinite}
+  #avatar.walking #legL{animation:tpStep 1s ease-in-out infinite}
+  #avatar.walking #legR{animation:tpStep 1s ease-in-out -.5s infinite}
+  #avatar.walking #armL{animation:tpSwing 1s ease-in-out infinite}
+  @keyframes tpBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+  @keyframes tpStep{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.82)}}
+  @keyframes tpSwing{0%,100%{transform:rotate(6deg)}50%{transform:rotate(-6deg)}}
+  #avatar.kick #tpArm{animation:tpKick .17s ease-out}
+  @keyframes tpKick{0%{transform:none}30%{transform:translateY(9px) rotate(7deg)}100%{transform:none}}
+  #avatar.reloading #tpArm{transform:rotate(60deg) translateY(18px)}
+  #tpFlash{opacity:0}
+  #avatar.kick #tpFlash{animation:mf .1s linear}
+  #viewBtn{pointer-events:auto;background:rgba(255,255,255,.14);border-radius:10px;padding:6px 10px;font-size:13px}
+
   /* Overlay (respawn / game over) */
   #over{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
     padding:24px;background:rgba(7,9,13,.86);text-align:center}
@@ -119,6 +139,7 @@
   <div id="top">
     <div id="hpWrap"><div id="hp"></div></div>
     <div id="score">0 : 0</div>
+    <button id="viewBtn">View</button>
     <button id="quit">Quit</button>
   </div>
   <div id="cross"></div>
@@ -163,6 +184,37 @@
       <rect x="165" y="238" width="56" height="21" rx="10.5" transform="rotate(-14 193 248)"/>
       <rect x="172" y="262" width="56" height="21" rx="10.5" transform="rotate(-14 200 272)"/>
       <rect x="204" y="168" width="24" height="62" rx="12" transform="rotate(-24 216 199)"/>
+    </g>
+  </svg>
+  <svg id="avatar" viewBox="0 0 200 360" aria-hidden="true">
+    <defs>
+      <radialGradient id="tpFlashG"><stop offset="0" stop-color="#fff"/><stop offset=".35" stop-color="#ffe27a"/><stop offset="1" stop-color="#ff8a1e" stop-opacity="0"/></radialGradient>
+      <linearGradient id="tpSuit" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#454c57"/><stop offset="1" stop-color="#23272e"/></linearGradient>
+    </defs>
+    <g id="tpBody">
+      <g id="legL"><rect x="64" y="184" width="32" height="142" rx="14" fill="#262b33"/><rect x="60" y="314" width="38" height="32" rx="11" fill="#0e1013"/></g>
+      <g id="legR"><rect x="104" y="184" width="32" height="142" rx="14" fill="#262b33"/><rect x="102" y="314" width="38" height="32" rx="11" fill="#0e1013"/></g>
+      <g id="armL"><rect x="38" y="76" width="28" height="98" rx="14" fill="url(#tpSuit)"/><circle cx="52" cy="178" r="13" fill="#1a1d22"/></g>
+      <!-- torso, back plate, belt -->
+      <rect x="56" y="64" width="88" height="136" rx="24" fill="url(#tpSuit)"/>
+      <rect x="68" y="84" width="64" height="76" rx="11" fill="#1a1d22"/>
+      <rect x="74" y="94" width="52" height="7" rx="3.5" fill="#35f2c0"/>
+      <rect x="74" y="108" width="30" height="5" rx="2.5" fill="#35f2c0" opacity=".5"/>
+      <rect x="56" y="176" width="88" height="17" rx="7" fill="#111317"/>
+      <!-- right arm raised, aiming forward -->
+      <g id="tpArm">
+        <g id="tpFlash"><circle cx="170" cy="12" r="34" fill="url(#tpFlashG)"/></g>
+        <rect x="162" y="10" width="16" height="38" rx="3.5" fill="#121418"/>
+        <rect x="165" y="6" width="10" height="8" rx="2" fill="#2a2e35"/>
+        <circle cx="170" cy="20" r="2.4" fill="#35f2c0"/>
+        <line x1="138" y1="90" x2="168" y2="56" stroke="#3b414b" stroke-width="26" stroke-linecap="round"/>
+        <circle cx="169" cy="53" r="13" fill="#1a1d22"/>
+      </g>
+      <!-- neck and helmet -->
+      <rect x="89" y="54" width="22" height="18" fill="#2a2f37"/>
+      <circle cx="100" cy="36" r="27" fill="#3b414b"/>
+      <path d="M75 42 Q100 58 125 42" stroke="#35f2c0" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+      <path d="M82 18 Q100 6 118 18" stroke="#565e6b" stroke-width="4" fill="none" stroke-linecap="round"/>
     </g>
   </svg>
   <div id="bottom">
@@ -355,6 +407,41 @@ async function detectLoop() {
   setTimeout(detectLoop, CFG.detectMs);
 }
 
+/* ---------- View (first / third person) and walking ---------- */
+const weapons = () => [$("gun"), $("avatar")];
+let view = "third";
+try { view = localStorage.getItem("plt-view") === "first" ? "first" : "third"; } catch (e) {}
+function applyView() {
+  $("gun").toggleAttribute("hidden", view !== "first");
+  $("avatar").toggleAttribute("hidden", view !== "third");
+}
+applyView();
+
+// The character walks when the phone's motion sensor feels you moving.
+// If the phone gives no motion data, the walk animation just keeps playing.
+let motionAsked = false, motionSeen = false, lastMove = 0, gAvg = null;
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x == null) return;
+  motionSeen = true;
+  const m = Math.hypot(a.x, a.y, a.z);
+  if (gAvg == null) gAvg = m;
+  if (Math.abs(m - gAvg) > 1.1) lastMove = performance.now();
+  gAvg = gAvg * 0.9 + m * 0.1;
+}
+function startMotion() {   // must be called straight from a tap (iPhone asks permission)
+  if (motionAsked) return; motionAsked = true;
+  try {
+    if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === "function") {
+      DeviceMotionEvent.requestPermission().then(r => { if (r === "granted") addEventListener("devicemotion", onMotion); }).catch(() => {});
+    } else addEventListener("devicemotion", onMotion);
+  } catch (e) {}
+}
+setInterval(() => {
+  if (!S.running) return;
+  $("avatar").classList.toggle("walking", !motionSeen || performance.now() - lastMove < 700);
+}, 200);
+
 /* ---------- Game ---------- */
 function render() {
   const pct = Math.max(0, S.health) / CFG.maxHealth * 100;
@@ -368,7 +455,7 @@ function resetRound() {
   S.health = CFG.maxHealth; S.ammo = CFG.clip;
   S.reloading = false; S.dead = false; S.locked = false;
   $("cross").classList.remove("lock");
-  $("gun").classList.remove("reloading", "down", "kick");
+  weapons().forEach(w => w.classList.remove("reloading", "down", "kick"));
 }
 
 function startMatch(mode) {
@@ -384,8 +471,8 @@ function startMatch(mode) {
 function reload() {
   if (S.reloading || S.dead || S.ammo === CFG.clip) return;
   S.reloading = true; sfx.reload(); render();
-  $("gun").classList.add("reloading");
-  setTimeout(() => { $("gun").classList.remove("reloading"); }, CFG.reloadMs - 350);
+  weapons().forEach(w => w.classList.add("reloading"));
+  setTimeout(() => { weapons().forEach(w => w.classList.remove("reloading")); }, CFG.reloadMs - 350);
   setTimeout(() => { S.reloading = false; S.ammo = CFG.clip; render(); }, CFG.reloadMs);
 }
 
@@ -396,7 +483,7 @@ function fire() {
   if (S.ammo <= 0) { sfx.empty(); reload(); return; }
   S.lastShot = now; S.ammo--;
   sfx.shot(); flash("#ffffff", 0.22); buzz(30);
-  const gun = $("gun"); gun.classList.remove("kick"); void gun.getBoundingClientRect(); gun.classList.add("kick");
+  weapons().forEach(w => { w.classList.remove("kick"); void w.getBoundingClientRect(); w.classList.add("kick"); });
 
   // A shot lands if the latest detection pass (recent enough) had a person under the crosshair.
   const hit = S.locked && now - S.detAt < 600;
@@ -417,7 +504,7 @@ function takeHit(dmg) {
   sfx.hurt(); flash("#ff3b5c", 0.55); buzz([120, 60, 120]);
   if (S.health <= 0) {
     S.health = 0; S.dead = true; S.theirs++;
-    $("gun").classList.add("down");
+    weapons().forEach(w => w.classList.add("down"));
     send({ t: "down" });
     if (S.theirs >= CFG.winScore) { render(); return endMatch(false); }
     showRespawn();
@@ -576,6 +663,7 @@ function openRoom(letters, relayIdx, role) {
 function setBusy(b) { ["hostBtn", "joinBtn", "soloBtn"].forEach(id => { $(id).disabled = b; }); }
 
 async function begin(action) {
+  startMotion();
   setBusy(true);
   try { await prepare(); action(); }
   catch (e) { closeNet(); status(e.message || "Something went wrong.", true); }
@@ -592,6 +680,11 @@ $("joinBtn").onclick = () => {
 };
 $("cancelBtn").onclick = () => backToLobby("");
 $("quit").onclick = () => backToLobby("");
+$("viewBtn").onclick = () => {
+  view = view === "third" ? "first" : "third";
+  try { localStorage.setItem("plt-view", view); } catch (e) {}
+  applyView();
+};
 $("exitBtn").onclick = () => backToLobby("");
 $("againBtn").onclick = () => {
   if (S.mode === "duel") send({ t: "again" });
