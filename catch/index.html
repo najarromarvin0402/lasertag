@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Number Catch</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root{--sky:#2bb3ff;--grass:#35c46a;--ink:#10202b;--card:#ffffff;--sun:#ffc93c;--berry:#ff5a7a;--dim:#5d7180}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -19,14 +18,18 @@
   .btn.go{background:var(--sun)}
   .btn:disabled{opacity:.55}
 
-  /* Map screen */
-  #map{position:fixed;inset:0;background:#123244}
-  .leaflet-container{font:inherit;background:#123244}
-  .me{width:22px;height:22px;border-radius:50%;background:var(--sky);border:4px solid #fff;box-shadow:0 0 0 8px rgba(43,179,255,.28)}
-  .critter{width:64px;height:64px;display:flex;align-items:flex-end;justify-content:center;animation:hop 1.6s ease-in-out infinite;
-    filter:drop-shadow(0 5px 4px rgba(0,0,0,.4))}
-  .critter img{max-width:100%;max-height:100%}
-  @keyframes hop{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+  /* Room view: camera behind, friends placed around you */
+  #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;background:#0d1b24}
+  #look{position:fixed;inset:0;z-index:1;overflow:hidden;touch-action:none;
+    background:linear-gradient(#f6e7c8 0%,#f1d9ae 58%,#c99b6a 58%,#b98554 100%)}
+  body.cam #look,body.cam #enc{background:transparent}
+  #field{position:absolute;inset:0}
+  .critter{position:absolute;left:0;top:0;width:34vmin;height:34vmin;padding:0;background:none;display:flex;align-items:flex-end;justify-content:center;
+    filter:drop-shadow(0 10px 8px rgba(0,0,0,.4))}
+  .critter img{max-width:100%;max-height:100%;animation:hop 1.6s ease-in-out infinite;pointer-events:none}
+  @keyframes hop{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+  #lookHint{position:absolute;left:50%;top:max(64px,calc(env(safe-area-inset-top) + 56px));transform:translateX(-50%);white-space:nowrap;
+    background:rgba(16,32,43,.82);color:#fff;border-radius:999px;padding:8px 16px;font-weight:800}
   #bar{position:fixed;left:0;right:0;bottom:0;z-index:500;display:flex;gap:10px;justify-content:center;
     padding:14px 14px max(16px,env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(13,27,36,.75))}
   #topinfo{position:fixed;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));z-index:500;display:flex;justify-content:center;pointer-events:none}
@@ -56,7 +59,6 @@
 
   /* Encounter */
   #enc{position:fixed;inset:0;z-index:1000;overflow:hidden;background:linear-gradient(#7fd3ff 0%,#c9efff 45%,#6fd08f 45%,#35a85a 100%);touch-action:none}
-  #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   #encName{position:absolute;left:50%;top:max(16px,env(safe-area-inset-top));transform:translateX(-50%);white-space:nowrap;
     background:rgba(255,255,255,.94);border-radius:999px;padding:8px 18px;font-weight:900;box-shadow:0 4px 0 rgba(0,0,0,.18)}
   #run{position:absolute;left:14px;bottom:max(18px,env(safe-area-inset-bottom))}
@@ -81,7 +83,11 @@
 </head>
 <body>
 
-<div id="map"></div>
+<video id="cam" playsinline muted autoplay></video>
+<div id="look" hidden>
+  <div id="field"></div>
+  <div id="lookHint"></div>
+</div>
 <div id="topinfo"><div id="count">Caught 0</div></div>
 <div id="bar">
   <button class="btn" id="dexBtn">Collection</button>
@@ -93,7 +99,7 @@
 <!-- Start / menu -->
 <div class="panel" id="start">
   <h1>Number Catch</h1>
-  <p>Walk around, find the block friends on the map, and flick the ball to catch them.</p>
+  <p>Look around your room to find the block friends, then flick the ball to catch them. No need to go outside.</p>
   <button class="btn go" id="playBtn">Play</button>
   <button class="btn" id="packBtn">Load sprite pack</button>
   <div id="packInfo"></div>
@@ -108,7 +114,6 @@
 
 <!-- Encounter -->
 <div id="enc" hidden>
-  <video id="cam" playsinline muted autoplay></video>
   <div id="encName"></div>
   <div id="beast"><img alt=""></div>
   <div id="hint">Flick the ball up!</div>
@@ -121,17 +126,12 @@
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 "use strict";
 /* ---------- Tunables ---------- */
 const CFG = {
-  maxOnMap: 6,          // creatures kept on the map
-  spawnMin: 25, spawnMax: 120,   // metres from the player
-  reach: 70,            // how close (metres) you must be to tap one
-  lifeMs: 10 * 60000,   // a creature leaves after this long
-  topUpMs: 30000,
-  lureCooldownMs: 15000,
+  maxOnMap: 5,          // friends hiding around the room at once
+  lureCooldownMs: 5000,
   maxTries: 5           // throws that connect before it runs away
 };
 const $ = id => document.getElementById(id);
@@ -210,7 +210,7 @@ $("packFile").onchange = async e => {
     usePack(pack);
     try { await idb("readwrite", s => s.put(pack, "pack")); } catch (err) {}
     showPackInfo(); updateCount();
-    if (map) { clearSpawns(); topUp(); }
+    if (started) { clearSpawns(); topUp(); }
   } catch (err) { showPackInfo(err.message || "Couldn't read that file."); }
 };
 
@@ -239,108 +239,119 @@ function pickCreature() {
 }
 function catchChance(c) { const i = creatures.indexOf(c), n = Math.max(1, creatures.length - 1); return 0.92 - 0.5 * (i / n); }
 
-/* ---------- Map ---------- */
-let map = null, meMarker = null, pos = null, hasGps = false, spawns = [], lastLure = 0;
+/* ---------- Room view ----------
+   Friends sit at directions around you (like points on a compass). Turning the phone
+   slides them across the camera picture. No GPS or location is used. */
+const HFOV = 55, VFOV = 75;        // rough camera field of view, in degrees
+let started = false, spawns = [], lastLure = 0, hintText = "";
+const view = { brg: 0, pitch: 0, vx: 0, vy: 1, vz: 0, sensor: false };
+const norm = d => ((d % 360) + 540) % 360 - 180;
 
-function offset(p, metres, bearing) {
-  const dLat = metres * Math.cos(bearing) / 111320;
-  const dLng = metres * Math.sin(bearing) / (111320 * Math.cos(p.lat * Math.PI / 180) || 1);
-  return { lat: p.lat + dLat, lng: p.lng + dLng };
+// Work out which way the back camera points from the phone's tilt sensors.
+function onOrient(e) {
+  if (e.alpha == null || e.beta == null || e.gamma == null) return;
+  const a = e.alpha * Math.PI / 180, b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
+  const sA = Math.sin(a), cA = Math.cos(a), sB = Math.sin(b), cB = Math.cos(b), sG = Math.sin(g), cG = Math.cos(g);
+  const x = -(cG * sA * sB + cA * sG), y = -(sA * sG - cA * cG * sB), z = -cB * cG;
+  const k = view.sensor ? 0.25 : 1;   // smoothing
+  view.vx += (x - view.vx) * k; view.vy += (y - view.vy) * k; view.vz += (z - view.vz) * k;
+  view.sensor = true;
+  view.brg = Math.atan2(view.vx, view.vy) * 180 / Math.PI;
+  view.pitch = Math.asin(Math.max(-1, Math.min(1, view.vz))) * 180 / Math.PI;
 }
-function metresBetween(a, b) { return map.distance([a.lat, a.lng], [b.lat, b.lng]); }
+function startSensors() {   // called straight from the Play tap (iPhone asks permission)
+  try {
+    if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === "function") {
+      DeviceOrientationEvent.requestPermission().then(r => { if (r === "granted") addEventListener("deviceorientation", onOrient); }).catch(() => {});
+    } else addEventListener("deviceorientation", onOrient);
+  } catch (e) {}
+}
+// No tilt sensor (or permission refused): drag a finger to look around instead.
+let lookDrag = null;
+$("look").addEventListener("pointerdown", e => { if (!view.sensor && !e.target.closest(".critter")) lookDrag = { x: e.clientX, y: e.clientY }; });
+$("look").addEventListener("pointermove", e => {
+  if (!lookDrag || view.sensor) return;
+  view.brg = norm(view.brg - (e.clientX - lookDrag.x) * HFOV / innerWidth);
+  view.pitch = Math.max(-30, Math.min(30, view.pitch + (e.clientY - lookDrag.y) * VFOV / innerHeight));
+  lookDrag = { x: e.clientX, y: e.clientY };
+});
+["pointerup", "pointercancel"].forEach(t => $("look").addEventListener(t, () => { lookDrag = null; }));
 
-function addSpawn(minM, maxM) {
-  const c = pickCreature(), at = offset(pos, rand(minM, maxM), rand(0, Math.PI * 2));
-  const icon = L.divIcon({ className: "", iconSize: [64, 64], iconAnchor: [32, 60], html: '<div class="critter"><img alt=""></div>' });
-  const marker = L.marker([at.lat, at.lng], { icon }).addTo(map);
-  marker.getElement().querySelector("img").src = c.src;
-  const s = { c, at, marker, born: Date.now() };
-  marker.on("click", () => tapSpawn(s));
-  spawns.push(s);
-}
-function removeSpawn(s) { try { map.removeLayer(s.marker); } catch (e) {} spawns = spawns.filter(x => x !== s); }
-function clearSpawns() { spawns.slice().forEach(removeSpawn); }
-function topUp() {
-  if (!map || !pos) return;
-  spawns.slice().forEach(s => { if (Date.now() - s.born > CFG.lifeMs || metresBetween(pos, s.at) > 400) removeSpawn(s); });
-  while (spawns.length < CFG.maxOnMap) addSpawn(CFG.spawnMin, CFG.spawnMax);
-}
-function tapSpawn(s) {
-  const d = metresBetween(pos, s.at);
-  if (d > CFG.reach) return toast("Too far! Walk " + Math.round(d - CFG.reach) + " m closer.");
-  startEncounter(s);
-}
-
-function setPos(lat, lng, first) {
-  pos = { lat, lng };
-  meMarker.setLatLng([lat, lng]);
-  if (first) { map.setView([lat, lng], 18); topUp(); }
-}
-
-function startMap() {
-  if (map) return;
-  map = L.map("map", { zoomControl: false, attributionControl: true, minZoom: 15, maxZoom: 19 }).setView([0, 0], 18);
-  meMarker = L.marker([0, 0], { icon: L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 11], html: '<div class="me"></div>' }), interactive: false }).addTo(map);
-  const noGps = () => {
-    if (hasGps) return;
-    setPos(0, 0, true);
-    toast("Location is off, so friends will pop up around you. Tap “Call one here”.");
+function addSpawn(inFront) {
+  const c = pickCreature();
+  const el = document.createElement("button"); el.className = "critter";
+  const img = document.createElement("img"); img.alt = ""; img.src = c.src; el.appendChild(img);
+  const s = {
+    c, el,
+    brg: inFront ? view.brg + rand(-8, 8) : rand(-180, 180),
+    pitch: inFront ? view.pitch + rand(-4, 4) : rand(-14, 10)
   };
-  if (navigator.geolocation) {
-    navigator.geolocation.watchPosition(p => {
-      const first = !hasGps;
-      if (first) {
-        hasGps = true; clearSpawns();
-        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
-      }
-      setPos(p.coords.latitude, p.coords.longitude, first);
-    }, noGps, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
-    setTimeout(noGps, 8000);
-  } else noGps();
-  setInterval(topUp, CFG.topUpMs);
+  el.onclick = () => startEncounter(s);
+  $("field").appendChild(el); spawns.push(s);
+}
+function removeSpawn(s) { try { s.el.remove(); } catch (e) {} spawns = spawns.filter(x => x !== s); }
+function clearSpawns() { spawns.slice().forEach(removeSpawn); }
+function topUp() { if (!started) return; while (spawns.length < CFG.maxOnMap) addSpawn(false); }
+
+function frame() {
+  const W = innerWidth, H = innerHeight;
+  let best = null, anyVisible = false;
+  for (const s of spawns) {
+    const dx = norm(s.brg - view.brg), dy = s.pitch - view.pitch;
+    const near = Math.abs(dx) < HFOV / 2 + 14 && Math.abs(dy) < VFOV / 2 + 12;
+    s.el.style.display = near ? "" : "none";
+    if (near) {
+      const x = W / 2 + dx / (HFOV / 2) * W / 2, y = H * 0.46 - dy / (VFOV / 2) * H / 2;
+      s.el.style.transform = "translate(" + x + "px," + y + "px) translate(-50%,-50%)";
+    }
+    if (Math.abs(dx) < HFOV / 2 - 4 && Math.abs(dy) < VFOV / 2 - 8) anyVisible = true;
+    if (!best || Math.abs(dx) < Math.abs(best.dx)) best = { dx, dy };
+  }
+  let t = "";
+  if (anyVisible) t = "Tap a friend to catch it!";
+  else if (best) t = Math.abs(best.dx) > HFOV / 2 - 4 ? (best.dx > 0 ? "Turn right ▶" : "◀ Turn left") : (best.dy > 0 ? "Look up ▲" : "Look down ▼");
+  if (t !== hintText) { hintText = t; $("lookHint").textContent = t; }
+  requestAnimationFrame(frame);
+}
+
+let camStream = null;
+async function startCam() {
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    camStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" } } });
+    $("cam").srcObject = camStream;
+    try { await $("cam").play(); } catch (e) {}
+    document.body.classList.add("cam");
+  } catch (e) { toast("No camera, so you'll see a painted room instead."); }
 }
 
 $("lureBtn").onclick = () => {
-  if (!pos) return toast("Finding where you are…");
+  if (!started) return;
   const wait = CFG.lureCooldownMs - (Date.now() - lastLure);
   if (wait > 0) return toast("Wait " + Math.ceil(wait / 1000) + " s to call another.");
   lastLure = Date.now();
   if (spawns.length >= CFG.maxOnMap + 3) removeSpawn(spawns[0]);
-  addSpawn(6, 18);
-  map.panTo([pos.lat, pos.lng]);
-  toast("A friend popped up next to you!");
+  addSpawn(true);
+  toast("Look! One popped up in front of you.");
 };
 
 /* ---------- Encounter ---------- */
-const E = { s: null, tries: 0, busy: false, t0: 0, raf: 0, x: 0.5, stream: null };
+const E = { s: null, tries: 0, busy: false, t0: 0, raf: 0, x: 0.5 };
 
-async function startEncounter(s) {
+function startEncounter(s) {
   E.s = s; E.tries = 0; E.busy = false; E.t0 = performance.now();
   $("encName").textContent = "A wild " + s.c.name + "!";
   $("beast").querySelector("img").src = s.c.src;
   $("beast").classList.remove("in");
   $("result").hidden = true; $("hint").textContent = "Flick the ball up!";
   resetBall();
-  $("enc").hidden = false;
+  $("enc").hidden = false; $("look").hidden = true;
   cancelAnimationFrame(E.raf); E.raf = requestAnimationFrame(wander);
   tone(660, 0.12); tone(880, 0.16, 0.12);
-  // Camera behind the creature if allowed; otherwise the painted meadow shows.
-  try {
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && !E.stream) {
-      E.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" } } });
-      if ($("enc").hidden) return stopCam();
-      $("cam").srcObject = E.stream; $("cam").hidden = false;
-      try { await $("cam").play(); } catch (e) {}
-    }
-  } catch (e) { $("cam").hidden = true; }
-}
-function stopCam() {
-  try { E.stream && E.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
-  E.stream = null; $("cam").srcObject = null;
 }
 function endEncounter() {
   cancelAnimationFrame(E.raf);
-  $("enc").hidden = true; stopCam(); E.s = null;
+  $("enc").hidden = true; $("look").hidden = false; E.s = null;
 }
 function wander(now) {
   const t = (now - E.t0) / 1000;
@@ -470,9 +481,14 @@ $("dexClose").onclick = () => { $("dex").hidden = true; };
 /* ---------- Start ---------- */
 $("playBtn").onclick = () => {
   if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
-  $("start").hidden = true;
-  startMap();
-  setTimeout(() => map && map.invalidateSize(), 50);
+  $("start").hidden = true; $("look").hidden = false;
+  if (started) return;
+  started = true;
+  startSensors();
+  topUp(); addSpawn(true);
+  requestAnimationFrame(frame);
+  startCam();
+  setTimeout(() => { if (!view.sensor) toast("Drag the screen to look around the room."); }, 2500);
 };
 $("menuBtn").onclick = () => { showPackInfo(); $("start").hidden = false; };
 loadSavedPack();
